@@ -10,3 +10,7 @@ Every assumption made during the project is recorded here.
 | 2026-12-24 | Step 1 (Repo & loading) | Local dependencies use Python `venv` (`.venv`) + `pip` + pinned `requirements.txt`. | Avoids global installs and matches standard Python reproducibility. |
 | 2026-12-24 | Step 1 (Repo & loading) | Initialized a local git repository in `d:\zippto project` (no remote push). | Required to verify `.gitignore` excludes `data/raw/` via `git status`. |
 | 2026-12-24 | Step 1 (Repo & loading) | Low-cardinality profiling threshold is `<= 20` distinct values (including nulls). | Easy to inspect categorical fields without dumping ID columns. |
+| 2026-12-24 | Step 2 (M1 Cleaning) | When duplicate `order_id` rows are identical on all cleaned/business columns, keep the first row (`keep="first"`). | `source_system` can differ across identical copies (`app` vs `legacy_pos`), while all business fields match. |
+| 2026-12-24 | Step 2 (M1 Cleaning) | `week_start` is Monday `00:00:00` IST of the order's week. | Matches dataset README (16 weeks starting Monday `2026-08-03`). |
+| 2026-12-24 | Step 2 (M1 Cleaning) | Parquet files are written using DuckDB (`COPY ... TO ... (FORMAT PARQUET)`). | Uses the project's existing DuckDB dependency without adding `pyarrow`. |
+| 2026-12-24 | Step 2 (M1 Cleaning) | Raw `created_at` string is dropped in `data/clean/orders.parquet` and replaced by standardized naive IST `created_ist`. | Prevents accidental use of mixed UTC/IST raw strings downstream. |
