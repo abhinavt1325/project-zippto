@@ -1,0 +1,12 @@
+# Assumptions
+
+Every assumption made during the project is recorded here.
+
+| Date | Step | Assumption | Notes |
+| --- | --- | --- | --- |
+| 2026-12-24 | Definitions (Prompt 0) | Night is `[00:00:00, 04:00:00)` IST; day is all else. | Matches `data/raw/questions.md`. |
+| 2026-12-24 | Definitions (Prompt 0) | Since launch is `>= 2026-09-28 00:00:00` IST. | Matches `data/raw/questions.md` (week 9 launch). |
+| 2026-12-24 | Definitions (Prompt 0) | All monetary values are in INR. | Matches `cost_sheet.json` notes and `questions.md`. |
+| 2026-12-24 | Step 1 (Repo & loading) | Local dependencies use Python `venv` (`.venv`) + `pip` + pinned `requirements.txt`. | Avoids global installs and matches standard Python reproducibility. |
+| 2026-12-24 | Step 1 (Repo & loading) | Initialized a local git repository in `d:\zippto project` (no remote push). | Required to verify `.gitignore` excludes `data/raw/` via `git status`. |
+| 2026-12-24 | Step 1 (Repo & loading) | Low-cardinality profiling threshold is `<= 20` distinct values (including nulls). | Easy to inspect categorical fields without dumping ID columns. |

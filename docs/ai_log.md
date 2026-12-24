@@ -1,0 +1,8 @@
+# AI Log
+
+Tracks what the AI assistant did, how it was verified, and anything it got wrong.
+
+| Date | Step | What the AI did | How it was verified | Mistakes / Corrections |
+| --- | --- | --- | --- | --- |
+| 2026-12-24 | Step 0 | Confirmed project rules and restated night, day, since-launch, and INR definitions. | Reviewed restatement against Prompt 0 checklist. | None. |
+| 2026-12-24 | Step 1 | Read `data/raw/README.md`, `questions.md`, and `cost_sheet.json`; created repo directories, initialized git, added `.gitignore`, `README.md`, `docs/assumptions.md`, `docs/ai_log.md`, `.venv`, pinned `requirements.txt`, and `src/load.py`. | Ran `src/load.py` (all shapes matched), `git status`, and `git check-ignore -v`. | None. |
