@@ -14,3 +14,4 @@ Every assumption made during the project is recorded here.
 | 2026-12-24 | Step 2 (M1 Cleaning) | `week_start` is Monday `00:00:00` IST of the order's week. | Matches dataset README (16 weeks starting Monday `2026-08-03`). |
 | 2026-12-24 | Step 2 (M1 Cleaning) | Parquet files are written using DuckDB (`COPY ... TO ... (FORMAT PARQUET)`). | Uses the project's existing DuckDB dependency without adding `pyarrow`. |
 | 2026-12-24 | Step 2 (M1 Cleaning) | Raw `created_at` string is dropped in `data/clean/orders.parquet` and replaced by standardized naive IST `created_ist`. | Prevents accidental use of mixed UTC/IST raw strings downstream. |
+| 2026-12-24 | Step 3 (Tests) | Added `pytest` to `.venv` and pinned it in `requirements.txt`. | Needed to run unit and whole-data assertions in `tests/test_clean.py`. |
