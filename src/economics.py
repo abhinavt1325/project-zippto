@@ -32,6 +32,10 @@ def build_connection(cost_sheet: dict) -> duckdb.DuckDBPyConnection:
         f"SELECT * FROM read_csv_auto('{(RAW_DIR / 'cost_rider_by_hour.csv').as_posix()}')"
     )
     con.execute(
+        "CREATE VIEW experiment_assignment AS "
+        f"SELECT * FROM read_csv_auto('{(RAW_DIR / 'experiment_assignment.csv').as_posix()}')"
+    )
+    con.execute(
         """
         CREATE TABLE params AS
         SELECT

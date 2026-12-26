@@ -3,6 +3,7 @@
 --   orders (from data/clean/orders.parquet)
 --   stores (from data/raw/stores.csv)
 --   cost_rider_by_hour (from data/raw/cost_rider_by_hour.csv)
+--   experiment_assignment (from data/raw/experiment_assignment.csv)
 --   params (single-row table populated from data/raw/cost_sheet.json + launch_date)
 
 CREATE OR REPLACE TABLE store_night_grid AS
@@ -58,6 +59,7 @@ SELECT
     store_id,
     city,
     order_date,
+    DATE_TRUNC('week', order_date)::TIMESTAMP AS week_start,
     store_cost
 FROM store_night_summary
 WHERE orders_in_store_night = 0
@@ -80,7 +82,10 @@ SELECT
     o.discount,
     o.delivery_fee,
     o.promo_code,
+    o.promised_minutes,
+    o.delivered_minutes,
     o.refund_amount,
+    ea.experiment_group,
     p.gross_margin_on_goods * (o.gmv - o.discount) + o.delivery_fee AS net_revenue,
     r.rider_cost_per_order AS rider_cost,
     p.packaging_cost_per_order AS packaging_cost,
@@ -104,6 +109,8 @@ FROM orders o
 CROSS JOIN params p
 JOIN cost_rider_by_hour r
     ON o.hour = r.hour
+LEFT JOIN experiment_assignment ea
+    ON o.customer_id = ea.customer_id
 LEFT JOIN store_night_summary s
     ON o.store_id = s.store_id
    AND CAST(o.created_ist AS DATE) = s.order_date
