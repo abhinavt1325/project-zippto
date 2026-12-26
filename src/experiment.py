@@ -52,12 +52,19 @@ def load_data() -> tuple[pd.DataFrame, pd.DataFrame]:
     return customers, orders
 
 
+PRIMARY_METRIC = "total_margin_per_user_NO_store_INR"
+
+
 def build_customer_table(customers: pd.DataFrame, orders: pd.DataFrame) -> pd.DataFrame:
     """Aggregate pre-launch and post-launch metrics to customer level, filling zeros."""
     pre = (
         orders[~orders["since_launch"]]
         .groupby("customer_id")
-        .agg(pre_orders=("order_id", "count"), pre_gmv=("gmv", "sum"))
+        .agg(
+            pre_orders=("order_id", "count"),
+            pre_gmv=("gmv", "sum"),
+            pre_cbs=("contribution_before_store", "sum"),
+        )
     )
     post_night = (
         orders[orders["since_launch"] & orders["is_night"]]
@@ -65,6 +72,7 @@ def build_customer_table(customers: pd.DataFrame, orders: pd.DataFrame) -> pd.Da
         .agg(
             night_orders=("order_id", "count"),
             night_gmv=("gmv", "sum"),
+            night_fee=("delivery_fee", "sum"),
             night_cbs=("contribution_before_store", "sum"),
             night_cm=("contribution_margin", "sum"),
         )
@@ -86,8 +94,8 @@ def build_customer_table(customers: pd.DataFrame, orders: pd.DataFrame) -> pd.Da
         .merge(post_day, on="customer_id", how="left")
     )
     zero_cols = [
-        "pre_orders", "pre_gmv",
-        "night_orders", "night_gmv", "night_cbs", "night_cm",
+        "pre_orders", "pre_gmv", "pre_cbs",
+        "night_orders", "night_gmv", "night_fee", "night_cbs", "night_cm",
         "day_orders", "day_gmv", "day_cbs", "day_cm",
     ]
     df[zero_cols] = df[zero_cols].fillna(0.0)
@@ -423,6 +431,206 @@ def analyze_novelty(
     return wk_df, reg
 
 
+def cuped_adjust(y: np.ndarray, x: np.ndarray) -> tuple[np.ndarray, float, float]:
+    """Return CUPED-adjusted y, theta, and pre/post Pearson correlation."""
+    x_var = float(np.var(x, ddof=1))
+    theta = float(np.cov(y, x, ddof=1)[0, 1] / x_var) if x_var > 0 else 0.0
+    corr = float(np.corrcoef(y, x)[0, 1]) if x_var > 0 and np.var(y, ddof=1) > 0 else 0.0
+    y_adj = y - theta * (x - float(np.mean(x)))
+    return y_adj, theta, corr
+
+
+def analyze_cuped(
+    cust_df: pd.DataFrame, metrics: dict[str, dict], rng: np.random.Generator
+) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Apply CUPED using same-kind pre-launch activity and compare CIs before vs after."""
+    is_free = (cust_df["experiment_group"] == "free_delivery").to_numpy()
+    specs = [
+        ("night_orders_per_user", "night_orders", "pre_orders"),
+        ("night_margin_per_user_NO_store_INR", "night_cbs", "pre_cbs"),
+        ("total_margin_per_user_NO_store_INR", "total_cbs", "pre_cbs"),
+    ]
+    rows = []
+    cuped_arrays: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    for metric_name, y_col, x_col in specs:
+        y = cust_df[y_col].to_numpy()
+        x = cust_df[x_col].to_numpy()
+        y_adj, theta, corr = cuped_adjust(y, x)
+        t_adj, c_adj = y_adj[is_free], y_adj[~is_free]
+        cuped_arrays[metric_name] = (t_adj, c_adj)
+
+        simple = metrics[metric_name]
+        adj = bootstrap_diff(t_adj, c_adj, rng)
+        simple_width = simple["ci_high"] - simple["ci_low"]
+        adj_width = adj["ci_high"] - adj["ci_low"]
+        var_red_pct = (1.0 - float(np.var(y_adj, ddof=1)) / float(np.var(y, ddof=1))) * 100.0
+        rows.append(
+            {
+                "metric": metric_name,
+                "pre_cov": x_col,
+                "corr_r": round(corr, 4),
+                "theta": round(theta, 4),
+                "var_red_pct": round(var_red_pct, 2),
+                "simple_diff": round(simple["diff"], 4),
+                "simple_ci": f"[{simple['ci_low']:+.4f}, {simple['ci_high']:+.4f}]",
+                "cuped_diff": round(adj["diff"], 4),
+                "cuped_ci": f"[{adj['ci_low']:+.4f}, {adj['ci_high']:+.4f}]",
+                "ci_width_chg_pct": round((adj_width / simple_width - 1.0) * 100.0, 2),
+                "cuped_p": round(adj["p_value"], 4),
+            }
+        )
+
+    print(f"\n=== 8. CUPED VARIANCE REDUCTION (SEED={SEED + 1}, B={N_BOOT}; HEADLINE REMAINS UNADJUSTED) ===")
+    print(pd.DataFrame(rows).to_string(index=False))
+    print(
+        "Note: night-only metrics have r ~ 0.007-0.008 against pre-launch (all-day) activity, so CUPED "
+        "barely changes their CIs. Total (night + day) margin correlates strongly (r ~ 0.54), cutting variance by ~29%."
+    )
+    return cuped_arrays
+
+
+def compute_mde_80(treat: np.ndarray, ctrl: np.ndarray, alpha: float = 0.05, power: float = 0.80) -> float:
+    """Two-sided smallest detectable difference at given alpha and power."""
+    z_alpha = float(stats.norm.ppf(1.0 - alpha / 2.0))
+    z_power = float(stats.norm.ppf(power))
+    se = math.sqrt(float(np.var(treat, ddof=1)) / len(treat) + float(np.var(ctrl, ddof=1)) / len(ctrl))
+    return (z_alpha + z_power) * se
+
+
+def print_mde(cust_df: pd.DataFrame, cuped_arrays: dict[str, tuple[np.ndarray, np.ndarray]]) -> None:
+    """Report 80% power MDE (two-sided alpha=0.05) for key simple and CUPED metrics."""
+    t = cust_df[cust_df["experiment_group"] == "free_delivery"]
+    c = cust_df[cust_df["experiment_group"] == "control"]
+    specs = [
+        ("night_conversion (proportion)", "night_converted"),
+        ("night_orders_per_user", "night_orders"),
+        ("night_margin_per_user_NO_store_INR", "night_cbs"),
+        ("total_margin_per_user_NO_store_INR", "total_cbs"),
+        ("day_orders_per_user", "day_orders"),
+    ]
+    rows = []
+    for name, col in specs:
+        t_arr, c_arr = t[col].to_numpy(), c[col].to_numpy()
+        mde = compute_mde_80(t_arr, c_arr)
+        ctrl_mean = float(c_arr.mean())
+        rows.append(
+            {
+                "metric": name,
+                "variant": "simple",
+                "control_mean": round(ctrl_mean, 4),
+                "mde_abs": round(mde, 4),
+                "mde_pct_of_ctrl": round(100.0 * mde / abs(ctrl_mean), 2) if ctrl_mean != 0 else float("nan"),
+            }
+        )
+        if name in cuped_arrays:
+            tc, cc = cuped_arrays[name]
+            mde_c = compute_mde_80(tc, cc)
+            rows.append(
+                {
+                    "metric": name,
+                    "variant": "cuped",
+                    "control_mean": round(ctrl_mean, 4),
+                    "mde_abs": round(mde_c, 4),
+                    "mde_pct_of_ctrl": round(100.0 * mde_c / abs(ctrl_mean), 2) if ctrl_mean != 0 else float("nan"),
+                }
+            )
+    print("\n=== 9. MINIMUM DETECTABLE EFFECT (80% POWER, TWO-SIDED ALPHA=0.05) ===")
+    print(pd.DataFrame(rows).to_string(index=False))
+
+
+def print_holm_correction(metrics: dict[str, dict]) -> None:
+    """Declare one primary metric and apply Holm-Bonferroni correction to all secondary metrics."""
+    secondary = [(name, res["p_value"]) for name, res in metrics.items() if name != PRIMARY_METRIC]
+    secondary_sorted = sorted(secondary, key=lambda x: x[1])
+    m = len(secondary_sorted)
+
+    adjusted: list[dict] = []
+    running_max = 0.0
+    for rank, (name, raw_p) in enumerate(secondary_sorted, start=1):
+        mult = m - rank + 1
+        holm_p = min(1.0, max(running_max, raw_p * mult))
+        running_max = holm_p
+        adjusted.append(
+            {
+                "role": "secondary",
+                "metric": name,
+                "raw_p": round(raw_p, 4),
+                "holm_multiplier": mult,
+                "holm_p": round(holm_p, 4),
+                "sig_0.05_after_holm": holm_p < 0.05,
+            }
+        )
+
+    prim_row = {
+        "role": "PRIMARY (unadjusted)",
+        "metric": PRIMARY_METRIC,
+        "raw_p": round(metrics[PRIMARY_METRIC]["p_value"], 4),
+        "holm_multiplier": 1,
+        "holm_p": round(metrics[PRIMARY_METRIC]["p_value"], 4),
+        "sig_0.05_after_holm": metrics[PRIMARY_METRIC]["p_value"] < 0.05,
+    }
+    print("\n=== 10. MULTIPLE TESTING: 1 PRIMARY METRIC + HOLM CORRECTION ON SECONDARY METRICS ===")
+    print(pd.DataFrame([prim_row, *adjusted]).to_string(index=False))
+
+
+def print_waiver_decomposition(cust_df: pd.DataFrame) -> None:
+    """Decompose night margin/user change (NO store cost) into waived fees vs extra orders."""
+    t = cust_df[cust_df["experiment_group"] == "free_delivery"]
+    c = cust_df[cust_df["experiment_group"] == "control"]
+
+    q_t = float(t["night_orders"].mean())
+    q_c = float(c["night_orders"].mean())
+    fee_t = float(t["night_fee"].sum() / t["night_orders"].sum())
+    fee_c = float(c["night_fee"].sum() / c["night_orders"].sum())
+    ex_t = float((t["night_cbs"] - t["night_fee"]).sum() / t["night_orders"].sum())
+    ex_c = float((c["night_cbs"] - c["night_fee"]).sum() / c["night_orders"].sum())
+
+    waived_fee_on_base = q_c * (fee_t - fee_c)
+    gain_from_extra_orders = (q_t - q_c) * ex_t
+    mix_on_base = q_c * (ex_t - ex_c)
+    total_check = waived_fee_on_base + gain_from_extra_orders + mix_on_base
+    obs_diff = float(t["night_cbs"].mean() - c["night_cbs"].mean())
+    assert abs(total_check - obs_diff) < 1e-9, (
+        f"Decomposition mismatch: {total_check} vs {obs_diff}"
+    )
+
+    print("\n=== 11. FEE WAIVER VS EXTRA-ORDER MARGIN (NIGHT, PER ASSIGNED USER, NO STORE COST) ===")
+    print(
+        f"Per single night order: control earns INR {ex_c:.2f} (ex-fee) + INR {fee_c:.2f} (fee) = INR {ex_c + fee_c:.2f}; "
+        f"free_delivery earns INR {ex_t:.2f} (ex-fee) + INR {fee_t:.2f} (fee) = INR {ex_t + fee_t:.2f}."
+    )
+    rows = [
+        {"component": "1. Waived fee on baseline (control-level) orders", "inr_per_user": round(waived_fee_on_base, 4)},
+        {"component": "2. Margin gained from extra night orders (at INR 0 fee)", "inr_per_user": round(gain_from_extra_orders, 4)},
+        {"component": "3. Basket/discount mix diff on baseline orders", "inr_per_user": round(mix_on_base, 4)},
+        {"component": "TOTAL (must equal free - control night margin/user)", "inr_per_user": round(total_check, 4)},
+    ]
+    print(pd.DataFrame(rows).to_string(index=False))
+    print(f"Observed diff (free - control night_cbs/user): INR {obs_diff:+.4f} (exact match)")
+
+
+def print_method_guides() -> None:
+    """Short plain-word explanation and tiny worked example for each added method."""
+    print("\n=== PLAIN-WORD METHOD GUIDES (WORKED EXAMPLES) ===")
+    print(
+        "- CUPED: subtracts predictable pre-launch behavior so random luck adds less noise to the post-launch test.\n"
+        "  Example: if a customer spent 100 above average pre-launch and theta=0.5, subtract 0.5*100 = 50 from their post value.\n"
+        "  Because both groups are randomised, expected pre-launch difference is 0, so the average effect stays unbiased."
+    )
+    print(
+        "- MDE (80% power, alpha=0.05): smallest true difference this sample size would catch 80% of the time.\n"
+        "  Example: if SE of the difference = 0.01, MDE ≈ (1.96 + 0.84) * 0.01 = 0.028. Smaller true effects can look 'uncertain'."
+    )
+    print(
+        "- Holm correction: tests 1 primary metric normally, then multiplies secondary p-values by remaining ranks (7, 6, ..., 1)\n"
+        "  to limit false alarms. Example: smallest of 7 secondary p-values is 0.0005 -> adjusted = min(1, 0.0005 * 7) = 0.0035."
+    )
+    print(
+        "- Waiver vs extra-order math: split free - control margin/user into (fee lost on existing orders) + (margin earned on new orders).\n"
+        "  Example: 1.0 baseline order losing INR 25 = -INR 25; 0.2 extra orders earning INR 35 each = +INR 7; net = -INR 18/user."
+    )
+
+
 def print_conclusions(metrics: dict[str, dict], reg) -> None:
     """Print plain-language conclusions grounded strictly in computed statistics."""
     ord_r = metrics["night_orders_per_user"]
@@ -486,6 +694,13 @@ def main() -> None:
     check_treatment(orders)
     metrics = analyze_effects(cust_df, rng)
     _, reg = analyze_novelty(customers, orders, rng)
+
+    rng_extra = np.random.default_rng(SEED + 1)
+    cuped_arrays = analyze_cuped(cust_df, metrics, rng_extra)
+    print_mde(cust_df, cuped_arrays)
+    print_holm_correction(metrics)
+    print_waiver_decomposition(cust_df)
+    print_method_guides()
     print_conclusions(metrics, reg)
 
 
