@@ -727,8 +727,21 @@ Every assumption made during the project is recorded here.
 
 ## AI Judgment
 
-> **[PLACEHOLDER — AI JUDGMENT: To be completed in the next step]**
-> Full step-by-step verification and correction log is maintained in `docs/ai_log.md`.
+**Where AI helped:** AI accelerated boilerplate and structure across the full pipeline—drafting modular cleaning functions (`src/clean.py`), unit and `AppTest` suites (`tests/`), DuckDB SQL queries (`sql/margin.sql`, `sql/q01.sql`–`q12.sql`), bootstrap/CUPED/MDE/Holm experiment code (`src/experiment.py`), scenario modeling (`src/recommend.py`), the Streamlit dashboard (`app/streamlit_app.py`), and HTML-to-PDF export (`src/build_report.py`).
+
+**How each result was verified (never trusted on sight):**
+- **Cleaning (M1):** Read-only raw profiling first; exact row reconciliation (`340,249 = 316,981 + 10,005 + 8,661 + 3,702 + 900`); refund totals matched to the paisa (`INR 3,374,553.45`); **17/17 pytest tests** including a deliberate timezone mutation (removing `tz_convert("Asia/Kolkata")` broke 3 tests, then restored).
+- **Unit economics (M2):** Full store-night grid check (`896 = 16 × 56`), allocated + empty-night reconciliation (`INR 2,060,800.00`), independent Bengaluru night margin query matching to 6 decimals (`-1.769188`), and 3 sample orders verified step-by-step on paper.
+- **12 Questions (M3):** Independent `pandas` re-implementation matched DuckDB SQL for Q3, Q4, Q8, and Q12; city net GMV summed exactly to overall net GMV (`INR 95,121,024.41`); Q10/Q11 matched raw counts.
+- **Experiment & Bonus (M4/Bonus):** Two consecutive runs with `SEED = 42` were byte-identical; treatment check confirmed only night fee differed (`INR 0` vs `INR 25`); waived-fee decomposition matched `-12.4774` exactly; CUPED shift on total margin (`-7.47 → -6.26`) was traced to random `pre_cbs` imbalance (`-2.17 × 0.5549 = +1.20`); forecast verified strict time split (`2026-11-08 < 2026-11-09`).
+- **Dashboard & Report (M5/M6):** Headless `AppTest` verified Q1, since-launch night KPIs, empty pre-launch night handling, and synthetic non-zero empty store-nights; `docs/cfo_memo.pdf` verified at **1 exact page** and visually inspected page-by-page alongside `docs/report.pdf`.
+
+**Real mistakes AI made and how they were caught:**
+1. **Hard-coded rough estimate instead of computing it (Step 9, `src/recommend.py`):** While drafting the flip-assumption note, AI wrote `~10–15%` daytime spillover as a rough guess. When `src/recommend.py` printed the actual `(b)+(d)` margin (`+INR 32,973 to +INR 73,968 / 4 weeks`), checking the arithmetic exposed that `10–15%` was roughly 3× too high (`3% × 14,672 × 97.17 ≈ INR 42.8k`). **Fix:** replaced the guess with a live formula (`flip_pct = 100 × bd_margin_4w / (base_orders_4w × day_avg_cbs)`), producing the true **`2.3%–5.2%`** threshold, and re-ran.
+2. **Misleading `% lift` sign on negative numbers (Step 6, `src/experiment.py`):** Applying `(free / control - 1) × 100` to `night_margin_per_user_WITH_alloc_store_INR` printed **`+354.64%`** because *both* numbers were negative (`-24.58` vs `-5.41`). Reading the row alongside `diff = -19.17` caught that it meant **~355% more negative**, not a positive lift. **Fix:** flagged explicitly in the readout and excluded from misleading headline framing.
+3. **Minor implementation/formatting bugs caught by execution and visual review:** (a) Deprecated `dt.dayofweek` in `src/clean.py` (warning under pandas 3.1 → fixed to `dt.day_of_week`). (b) `AppTest.from_file` path bug in `tests/test_app.py` (resolved against `tests/` instead of CWD → caught by `pytest` `FileNotFoundError`, fixed with `Path(__file__).resolve().parent.parent`). (c) Visual PDF defects in `docs/report.pdf` (stray backslash escapes, orphaned `AI Judgment` heading, and wrapped dates in the Assumptions table → caught by inspecting rendered PDF pages, fixed in `src/build_report.py`, and re-exported).
+
+Full step-by-step log: `docs/ai_log.md`.
 
 ## Links
 
