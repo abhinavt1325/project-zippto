@@ -16,8 +16,8 @@ Every number is computed by `src/recommend.py` from `data/clean/` and `data/raw/
 
 ## 2. Night Store Performance vs Break-Even
 
-- Current blended fee break-even: **~46–50 orders/store-night** (only 1 of 16 stores breaks even).
-- At **INR 25 fee for everyone** (`INR 61.99` before store), break-even drops to **37.1 orders/store-night**.
+- Current blended fee network break-even: **47.22 orders/store-night** (only `SBEN01` clears **its own** store break-even of **45.99** at **46.21** orders/store-night, `INR +318/4w`, because its avg contribution before store is `INR 50.01`).
+- At **INR 25 fee for everyone** (`INR 61.99` before store), network break-even drops to **37.11 orders/store-night**.
 
 | store_id | city | night_orders | sum_cbs | orders_per_store_night | avg_cbs_blended | breakeven_blended | breakeven_at_25_fee | margin_per_4w_inr | gap_vs_be_25 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -51,15 +51,15 @@ Every number is computed by `src/recommend.py` from `data/clean/` and `data/raw/
 
 **Do (b)+(d): end the free night delivery waiver (charge INR 25 to everyone) and pause night operations at the 8 weakest stores (Gurugram, Hyderabad), keeping Bengaluru and Mumbai open.**
 
-- **Why it holds across the demand range:** Even under the conservative 8-week average retention (`87.1%` of free-delivery orders kept), **(b)+(d)** flips night delivery from **INR -315,757 / 4 weeks** to **INR 32,973 / 4 weeks** (and **INR 73,968 / 4 weeks** at Week 8 steady-state demand `100.0%`) — **assuming zero daytime spillover**.
-- **Why (b) alone is not enough:** Charging INR 25 to everyone improves the total to **INR -184,133 to -120,983 / 4 weeks**, leaving Gurugram and Hyderabad well below the **37.1** orders/store-night break-even.
-- **Why (c) shorter hours is riskier:** Unless fixed shift costs actually scale down proportionally with hours (02–04 closed), cutting hours destroys positive contribution before store cost (~INR 203k/4w) without reducing the INR 2,300/night shift bill.
-- **Why not (e) stop entirely?** Stopping guarantees `INR 0` night loss, which beats `(a)`, `(c)` (with rigid costs), and `(b)` at low retention — **but** `(b)+(d)` beats `(e)`'s zero-spillover baseline across the full range.
+- **Conditional on daytime spillover:** Under zero daytime spillover, **(b)+(d)** flips night delivery from **INR -315,757 / 4 weeks** to **INR 32,973 / 4 weeks** (`87.1%` retention) or **INR 73,968 / 4 weeks** (`100.0%` retention). However, **the recommendation depends on the unknown day-shift rate** for closed night orders (see Section 5).
+- **Why (b) alone is not enough:** Charging INR 25 to everyone improves the total to **INR -184,133 to -120,983 / 4 weeks**, leaving Gurugram and Hyderabad well below the **37.11** orders/store-night break-even.
+- **Why (c) shorter hours is riskier:** Unless fixed shift costs actually scale down proportionally with hours (02–04 closed), cutting hours destroys positive contribution before store cost without reducing the full nightly shift bill.
+- **Why not (e) stop entirely?** Stopping guarantees `INR 0` night loss at 0% day shift, whereas **(b)+(d)** earns **INR 32,973 to 73,968 / 4 weeks** at 0% day shift. If the true day-shift rate exceeds the flip threshold below, **(e) Stop** wins instead.
 
 ## 5. Which Assumption Would Flip This Recommendation?
 
-1. **Daytime spillover on stop (e):** If **more than 2.3%–5.2%** of all night orders would actually shift to daytime (earning ~INR 97/order) when night delivery stops (assuming 0% spillover for (b)+(d)), **(e) Stop** beats **(b)+(d)** on total profit.
-2. **Demand elasticity beyond the experiment:** If charging INR 25 permanently causes >25–30% night order loss in Bengaluru/Mumbai (worse than both Week 8 and the 8-week average), Mumbai and Bengaluru drop below **37.1** orders/store-night and **(e) Stop** wins.
+1. **Same day-shift rate `s` applied to every closed/lost night order in both options:** If `s` exceeds **3.83%–7.99%** (assuming shifted orders earn the average day margin of `INR 97.17`/order), **(e) Stop** beats **(b)+(d)**. Shifted night orders may earn **less** than the average day order because night baskets are smaller (at night-sized basket margin with day fee/rider/pkg = `INR 75.32`/order, the flip range is **4.94%–10.31%**). Because `s` is unknown, the recommendation depends on this rate.
+2. **Break-even order loss under INR 25 fee:** Charging INR 25 stops breaking even if order loss exceeds **7.29%** in **Mumbai** (`40.06` → `37.14`/sn), **17.25%** in **Bengaluru** (`44.96` → `37.20`/sn), or **12.55%** for **Bengaluru + Mumbai combined** (`42.51` → `37.17`/sn).
 3. **True fixed store cost / refund treatment:** If refunds reduce revenue by 100% (sensitivity (b) in M2) or hidden night overhead exceeds INR 2,300/store-night, the 8 kept stores need a higher break-even.
 
 ## 6. Measurable 4-Week Review Condition

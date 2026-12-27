@@ -2,13 +2,13 @@
 
 **Repository:** [https://github.com/abhinavt1325/project-zippto](https://github.com/abhinavt1325/project-zippto) | **Live dashboard:** [https://myzippto-night-owl.streamlit.app/](https://myzippto-night-owl.streamlit.app/) | **Date:** 2026-12-27
 
-## Executive Summary (Half-Page)
+## Executive Summary
 
 This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to `316,981` delivered orders, `10,005` separate refunds), evaluates night delivery (`00:00–04:00 IST`) since launch (`2026-09-28`, 56 full nights), analyses the randomised free-night-delivery experiment (`42,000` assigned customers), and recommends a clear operating plan backed by a live Streamlit dashboard.
 
 - **Core problem:** Night orders currently lose **INR 21.52/order** (**INR -315,757 per 4 weeks**), driven by **INR 70.23/order** of fixed store cost (`INR 2,300/store-night` across 16 stores) against **INR 48.71/order** before store cost. Day orders earn **INR +97.17/order**.
-- **Experiment verdict:** Waiving the INR 25 night delivery fee raised night orders/user by **+14.85%** (`+0.0966`, 95% CI `[+0.0668, +0.1264]`, `p = 0.0005`), **yet cut night margin/user before store cost by INR -12.48** (95% CI `[-14.19, -10.77]`, `p = 0.0005`). Total margin/user fell **INR -7.47** (`p = 0.0160`; CUPED **-INR 6.26**). Weekly lift decayed from **+36.57%** (Week 1) to **-0.03%** (Week 8; `p = 0.0022`).
-- **Recommended decision:** **End free night delivery** (charge INR 25 to everyone), **stop nights in Gurugram and Hyderabad**, **keep Bengaluru**, and **keep Mumbai on a 4-week review**. Estimated 4-week night margin moves from **INR -315,757** to **INR +32,973 to +73,968** (zero day spillover assumed). Review rule: **`37.11` orders/store-night** break-even at INR 25 fee.
+- **Experiment verdict:** Waiving the INR 25 night delivery fee raised night orders/user by **+14.85%** (`+0.0966`, 95% CI `[+0.0668, +0.1264]`, `p = 0.0005`), **yet cut night margin/user before store cost by INR -12.48** (95% CI `[-14.19, -10.77]`, `p = 0.0005`). Total margin/user fell **INR -7.47** (`p = 0.0160`; CUPED **INR -6.26**). Weekly lift decayed from **+36.57%** (Week 1) to **-0.03%** (Week 8; `p = 0.0022`).
+- **Recommended decision:** **End free night delivery** (charge INR 25 to everyone), **stop nights in Gurugram and Hyderabad**, **keep Bengaluru**, and **keep Mumbai on a 4-week review**. Estimated 4-week night margin moves from **INR -315,757** to **INR +32,973 to +73,968** (assuming 0% day spillover; depends on the unknown day-shift rate — flip range `3.83%–7.99%` at avg day margin). Review rule: **`37.11` orders/store-night** break-even at INR 25 fee.
 - **Links:** Public repo: https://github.com/abhinavt1325/project-zippto | Live dashboard: https://myzippto-night-owl.streamlit.app/
 
 <div class="page-break"></div>
@@ -24,13 +24,13 @@ This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to 
 - **Pricing decision (free delivery):** **End free night delivery** and charge the INR 25 fee to all customers.
 - **Operations decision (night delivery):** **Change night delivery** — keep **Bengaluru** open, **stop** Gurugram and Hyderabad, and keep **Mumbai** open **only on a 4-week review**.
 - **Main reason:** Nights lose money on each order today. The fee waiver adds orders but lowers margin, and Gurugram and Hyderabad have too few orders per store to cover the store cost.
-- **Estimated 4-week impact vs today:** moves night contribution margin from **INR -315,757** to an **estimated INR +32,973 to +73,968 per 4 weeks** (**+INR 348,729 to +389,725 improvement**), assuming zero daytime spillover. *Evidence check: the data supports this decision, though Mumbai sits close to break-even (flagged below).*
+- **Estimated 4-week impact vs today:** moves night contribution margin from **INR -315,757** to an **estimated INR +32,973 to +73,968 per 4 weeks** (**+INR 348,729 to +389,725 improvement**), assuming zero daytime spillover. *Note: whether this beats stopping completely depends on the unknown day-shift rate for closed night orders (Section 4).*
 
 ## 2. Three Pieces of Evidence
 
 1. **Unit economics (since launch, 29,343 night orders):** Average night order earns **INR 113.71** net revenue minus **INR 58.00** rider cost and **INR 7.00** packaging = **INR 48.71** before store cost. Subtracting fixed store cost (**INR 2,300/store-night**, **INR 70.23/order**) yields **INR -21.52/order** (**INR -315,757 per 4 weeks**). Day orders earn **INR +97.17/order**.
-2. **Free-delivery experiment (42,000 assigned users):** Waiving the INR 25 fee raised night orders/user by **+0.0966** (**+14.85%**, 95% CI `[+0.0668, +0.1264]`, `p = 0.0005`), **yet cut night margin/user before store cost by INR -12.48** (95% CI `[-14.19, -10.77]`, `p = 0.0005`; waived fees **-INR 16.25** vs extra orders **+INR 3.60** + mix **+INR 0.18**). Total night+day margin/user fell **INR -7.47** (95% CI `[-13.69, -1.39]`, `p = 0.0160`; CUPED **-INR 6.26**). Weekly lift faded from **+36.57%** (Week 1) to **-0.03%** (Week 8; slope `-4.258 pp/week`, `p = 0.0022`). No causal habit effect is supported; matched night vs non-night day orders show `-0.0248` (`p = 0.5879`).
-3. **City & store break-even (896 store-nights, 0 empty):** Under today's blended fee, break-even is **47.22 orders/store-night** (`2,300 / 48.71`; only `SBEN01` clears it at `46.21`, `INR +318/4w`). Charging **INR 25** raises contribution before store cost to **INR 61.99/order**, cutting break-even to **37.11 orders/store-night** (`2,300 / 61.99`). Observed 8-week averages vs `37.11`: **Bengaluru `44.96`** (`-1.77/ord` today → clears BE), **Mumbai `40.06`** (`-9.41/ord` → thin buffer), **Gurugram `23.39`** (`-50.65/ord` → fails), **Hyderabad `22.59`** (`-52.14/ord` → fails).
+2. **Free-delivery experiment (42,000 assigned users):** Waiving the INR 25 fee raised night orders/user by **+0.0966** (**+14.85%**, 95% CI `[+0.0668, +0.1264]`, `p = 0.0005`), **yet cut night margin/user before store cost by INR -12.48** (95% CI `[-14.19, -10.77]`, `p = 0.0005`; waived fees **INR -16.25** vs extra orders **INR +3.60** + mix **INR +0.18**). Total night+day margin/user fell **INR -7.47** (95% CI `[-13.69, -1.39]`, `p = 0.0160`; CUPED **INR -6.26**). Weekly lift faded from **+36.57%** (Week 1) to **-0.03%** (Week 8; slope `-4.258 pp/week`, `p = 0.0022`). No causal habit effect is supported; matched night vs non-night day orders show `-0.0248` (`p = 0.5879`).
+3. **City & store break-even (896 store-nights, 0 empty):** Under today's blended fee, network break-even is **47.22 orders/store-night** (`2,300 / 48.71`); only **`SBEN01`** clears **its own** store break-even of **45.99** (`2,300 / 50.01`) at **46.21** orders/store-night (`INR +318/4w`). Charging **INR 25** raises contribution before store cost to **INR 61.99/order**, cutting break-even to **37.11 orders/store-night** (`2,300 / 61.99`). Observed 8-week averages vs `37.11`: **Bengaluru `44.96`** (`-1.77/ord` today → clears BE), **Mumbai `40.06`** (`-9.41/ord` → thin buffer), **Gurugram `23.39`** (`-50.65/ord` → fails), **Hyderabad `22.59`** (`-52.14/ord` → fails).
 
 ## 3. Estimated 4-Week Scenarios (vs Keep As Is)
 
@@ -43,8 +43,8 @@ This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to 
 
 ## 4. Risks, Assumptions & Why Not Stop Completely
 
-- **Key risks (estimates):** (1) Demand under an INR 25 fee uses control-group rates (`87.1%` 8-week retention to `100.0%` Week 8 steady state); real elasticity could be harsher. (2) Closed-city orders may be lost or shift to daytime — our recommended row assumes **0% spillover**. (3) **Mumbai is close to break-even** (`40.06` actual vs `36.68` 4-week OLS forecast vs `37.11` BE). (4) Only **8 weeks (56 nights)** of night data exist, with early launch novelty. (5) **Refund sensitivity:** headline omits refund losses; deducting `22%` of night refunds drops night margin to **INR -24.36/order** (`-357,447/4w`), and deducting `100%` drops it to **INR -34.44/order** (`-505,256/4w`).
-- **Why not stop completely?** Stopping guarantees **INR 0** night loss, whereas Bengaluru + Mumbai at INR 25 earn an estimated **+INR 32,973 to +73,968 / 4 weeks** with zero daytime spillover. *What flips this:* if **more than 2.3%–5.2%** of all night orders move to daytime (`INR 97.17/order`) when nights stop, **Stop** wins on total profit.
+- **Key risks (estimates):** (1) Demand under an INR 25 fee uses control-group rates (`87.1%`–`100.0%` retention); break-even order loss at INR 25 is **`7.29%`** (Mumbai), **`17.25%`** (Bengaluru), and **`12.55%`** (combined). (2) Closed-city orders may be lost or shift to daytime — our table row assumes **0% spillover**. (3) **Mumbai is close to break-even** (`40.06` actual vs `36.68` OLS forecast vs `37.11` BE). (4) Only **8 weeks (56 nights)** of night data exist, with early launch novelty. (5) **Refund sensitivity:** deducting `22%` of night refunds drops night margin to **INR -24.36/order** (`-357,447/4w`), and `100%` drops it to **INR -34.44/order** (`-505,256/4w`).
+- **Why not stop completely (depends on unknown day-shift rate):** Stopping guarantees **INR 0** night loss at 0% shift, while Bengaluru + Mumbai at INR 25 earn an estimated **INR +32,973 to +73,968 / 4w** at 0% shift. Applying the **same day-shift rate `s`** to every closed night order in both options, **Stop wins if `s > 3.83%–7.99%`** (at average day margin `INR 97.17/ord`). Shifted night orders may earn **less** than the average day order (night AOV `INR 475.08` vs day `INR 575.30`; at night-sized basket margin `INR 75.32/ord`, the flip range is **`4.94%–10.31%`**).
 
 ## 5. 4-Week Review Rule (INR 25 Fee Case)
 
@@ -89,7 +89,7 @@ Last delivered order date: `2026-11-22` (full day, hours `0–23`). Store-night 
 | Gurugram | 5,239 | 249,820.05 | 515,200.00 | 98.34 | -50.65 |
 | Mumbai | 8,973 | 430,778.42 | 515,200.00 | 57.42 | -9.41 |
 | Bengaluru | 10,070 | 497,384.28 | 515,200.00 | 51.16 | -1.77 |
-| **Total** | **29,343** | **1,429,286.57*** | **2,060,800.00** | **70.23** | **-21.52** |
+| **Total** | **29,343** | **1,429,286.57** | **2,060,800.00** | **70.23** | **-21.52** |
 
 *City sums rounded to 2 decimals add to `1,429,286.58` (1-paisa rounding).*
 
@@ -465,7 +465,7 @@ ORDER BY g.experiment_group DESC;
 | `total_margin_per_user_WITH_alloc_store_INR` | 311.97 | 326.13 | **-14.16** | [-20.41, -7.85] | 0.0005 | 0.0035 | Secondary |
 | `day_orders_per_user` (cannibalisation) | 3.4539 | 3.4213 | +0.0326 | [-0.0247, +0.0907] | 0.2789 | 0.8366 | Secondary |
 | `night_conversion` | 0.2153 | 0.2118 | +0.0035 | [-0.0043, +0.0114] | 0.3773 | 0.8366 | Secondary |
-| `night_aov_INR` (buyers only*) | 475.54 | 474.54 | +0.99 | [-4.13, +5.98] | 0.6992 | 0.8366 | Secondary |
+| `night_aov_INR` (buyers only) | 475.54 | 474.54 | +0.99 | [-4.13, +5.98] | 0.6992 | 0.8366 | Secondary |
 
 *Note: `night_aov` compares only customers with `>= 1` night order (`free = 4,542`, `control = 4,426`), so it is not a clean randomised comparison.*
 
@@ -519,8 +519,8 @@ Every number is computed by `src/recommend.py` from `data/clean/` and `data/raw/
 
 ### 2. Night Store Performance vs Break-Even
 
-- Current blended fee break-even: **~46–50 orders/store-night** (only 1 of 16 stores breaks even).
-- At **INR 25 fee for everyone** (`INR 61.99` before store), break-even drops to **37.1 orders/store-night**.
+- Current blended fee network break-even: **47.22 orders/store-night** (only `SBEN01` clears **its own** store break-even of **45.99** at **46.21** orders/store-night, `INR +318/4w`, because its avg contribution before store is `INR 50.01`).
+- At **INR 25 fee for everyone** (`INR 61.99` before store), network break-even drops to **37.11 orders/store-night**.
 
 | store_id | city | night_orders | sum_cbs | orders_per_store_night | avg_cbs_blended | breakeven_blended | breakeven_at_25_fee | margin_per_4w_inr | gap_vs_be_25 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -554,15 +554,15 @@ Every number is computed by `src/recommend.py` from `data/clean/` and `data/raw/
 
 **Do (b)+(d): end the free night delivery waiver (charge INR 25 to everyone) and pause night operations at the 8 weakest stores (Gurugram, Hyderabad), keeping Bengaluru and Mumbai open.**
 
-- **Why it holds across the demand range:** Even under the conservative 8-week average retention (`87.1%` of free-delivery orders kept), **(b)+(d)** flips night delivery from **INR -315,757 / 4 weeks** to **INR 32,973 / 4 weeks** (and **INR 73,968 / 4 weeks** at Week 8 steady-state demand `100.0%`) — **assuming zero daytime spillover**.
-- **Why (b) alone is not enough:** Charging INR 25 to everyone improves the total to **INR -184,133 to -120,983 / 4 weeks**, leaving Gurugram and Hyderabad well below the **37.1** orders/store-night break-even.
-- **Why (c) shorter hours is riskier:** Unless fixed shift costs actually scale down proportionally with hours (02–04 closed), cutting hours destroys positive contribution before store cost (~INR 203k/4w) without reducing the INR 2,300/night shift bill.
-- **Why not (e) stop entirely?** Stopping guarantees `INR 0` night loss, which beats `(a)`, `(c)` (with rigid costs), and `(b)` at low retention — **but** `(b)+(d)` beats `(e)`'s zero-spillover baseline across the full range.
+- **Conditional on daytime spillover:** Under zero daytime spillover, **(b)+(d)** flips night delivery from **INR -315,757 / 4 weeks** to **INR 32,973 / 4 weeks** (`87.1%` retention) or **INR 73,968 / 4 weeks** (`100.0%` retention). However, **the recommendation depends on the unknown day-shift rate** for closed night orders (see Section 5).
+- **Why (b) alone is not enough:** Charging INR 25 to everyone improves the total to **INR -184,133 to -120,983 / 4 weeks**, leaving Gurugram and Hyderabad well below the **37.11** orders/store-night break-even.
+- **Why (c) shorter hours is riskier:** Unless fixed shift costs actually scale down proportionally with hours (02–04 closed), cutting hours destroys positive contribution before store cost without reducing the full nightly shift bill.
+- **Why not (e) stop entirely?** Stopping guarantees `INR 0` night loss at 0% day shift, whereas **(b)+(d)** earns **INR 32,973 to 73,968 / 4 weeks** at 0% day shift. If the true day-shift rate exceeds the flip threshold below, **(e) Stop** wins instead.
 
 ### 5. Which Assumption Would Flip This Recommendation?
 
-1. **Daytime spillover on stop (e):** If **more than 2.3%–5.2%** of all night orders would actually shift to daytime (earning ~INR 97/order) when night delivery stops (assuming 0% spillover for (b)+(d)), **(e) Stop** beats **(b)+(d)** on total profit.
-2. **Demand elasticity beyond the experiment:** If charging INR 25 permanently causes >25–30% night order loss in Bengaluru/Mumbai (worse than both Week 8 and the 8-week average), Mumbai and Bengaluru drop below **37.1** orders/store-night and **(e) Stop** wins.
+1. **Same day-shift rate `s` applied to every closed/lost night order in both options:** If `s` exceeds **3.83%–7.99%** (assuming shifted orders earn the average day margin of `INR 97.17`/order), **(e) Stop** beats **(b)+(d)**. Shifted night orders may earn **less** than the average day order because night baskets are smaller (at night-sized basket margin with day fee/rider/pkg = `INR 75.32`/order, the flip range is **4.94%–10.31%**). Because `s` is unknown, the recommendation depends on this rate.
+2. **Break-even order loss under INR 25 fee:** Charging INR 25 stops breaking even if order loss exceeds **7.29%** in **Mumbai** (`40.06` → `37.14`/sn), **17.25%** in **Bengaluru** (`44.96` → `37.20`/sn), or **12.55%** for **Bengaluru + Mumbai combined** (`42.51` → `37.17`/sn).
 3. **True fixed store cost / refund treatment:** If refunds reduce revenue by 100% (sensitivity (b) in M2) or hidden night overhead exceeds INR 2,300/store-night, the 8 kept stores need a higher break-even.
 
 ### 6. Measurable 4-Week Review Condition
@@ -703,7 +703,7 @@ Every assumption made during the project is recorded here.
 | 2026-12-24 | Definitions (Prompt 0) | Since launch is `>= 2026-09-28 00:00:00` IST. | Matches `data/raw/questions.md` (week 9 launch). |
 | 2026-12-24 | Definitions (Prompt 0) | All monetary values are in INR. | Matches `cost_sheet.json` notes and `questions.md`. |
 | 2026-12-24 | Step 1 (Repo & loading) | Local dependencies use Python `venv` (`.venv`) + `pip` + pinned `requirements.txt`. | Avoids global installs and matches standard Python reproducibility. |
-| 2026-12-24 | Step 1 (Repo & loading) | Initialized a local git repository in `d:\zippto project` (no remote push). | Required to verify `.gitignore` excludes `data/raw/` via `git status`. |
+| 2026-12-24 | Step 1 (Repo & loading) | Initialized a local git repository in `d:\zippto project` (subsequently pushed to `origin/main` on GitHub). | Required to verify `.gitignore` excludes `data/raw/` via `git status`. |
 | 2026-12-24 | Step 1 (Repo & loading) | Low-cardinality profiling threshold is `<= 20` distinct values (including nulls). | Easy to inspect categorical fields without dumping ID columns. |
 | 2026-12-24 | Step 2 (M1 Cleaning) | When duplicate `order_id` rows are identical on all cleaned/business columns, keep the first row (`keep="first"`). | `source_system` can differ across identical copies (`app` vs `legacy_pos`), while all business fields match. |
 | 2026-12-24 | Step 2 (M1 Cleaning) | `week_start` is Monday `00:00:00` IST of the order's week. | Matches dataset README (16 weeks starting Monday `2026-08-03`). |
@@ -737,9 +737,10 @@ Every assumption made during the project is recorded here.
 - **Dashboard & Report (M5/M6):** Headless `AppTest` verified Q1, since-launch night KPIs, empty pre-launch night handling, and synthetic non-zero empty store-nights; `docs/cfo_memo.pdf` verified at **1 exact page** and visually inspected page-by-page alongside `docs/report.pdf`.
 
 **Real mistakes AI made and how they were caught:**
-1. **Hard-coded rough estimate instead of computing it (Step 9, `src/recommend.py`):** While drafting the flip-assumption note, AI wrote `~10–15%` daytime spillover as a rough guess. When `src/recommend.py` printed the actual `(b)+(d)` margin (`+INR 32,973 to +INR 73,968 / 4 weeks`), checking the arithmetic exposed that `10–15%` was roughly 3× too high (`3% × 14,672 × 97.17 ≈ INR 42.8k`). **Fix:** replaced the guess with a live formula (`flip_pct = 100 × bd_margin_4w / (base_orders_4w × day_avg_cbs)`), producing the true **`2.3%–5.2%`** threshold, and re-ran.
-2. **Misleading `% lift` sign on negative numbers (Step 6, `src/experiment.py`):** Applying `(free / control - 1) × 100` to `night_margin_per_user_WITH_alloc_store_INR` printed **`+354.64%`** because *both* numbers were negative (`-24.58` vs `-5.41`). Reading the row alongside `diff = -19.17` caught that it meant **~355% more negative**, not a positive lift. **Fix:** flagged explicitly in the readout and excluded from misleading headline framing.
-3. **Minor implementation/formatting bugs caught by execution and visual review:** (a) Deprecated `dt.dayofweek` in `src/clean.py` (warning under pandas 3.1 → fixed to `dt.day_of_week`). (b) `AppTest.from_file` path bug in `tests/test_app.py` (resolved against `tests/` instead of CWD → caught by `pytest` `FileNotFoundError`, fixed with `Path(__file__).resolve().parent.parent`). (c) Visual PDF defects in `docs/report.pdf` (stray backslash escapes, orphaned `AI Judgment` heading, and wrapped dates in the Assumptions table → caught by inspecting rendered PDF pages, fixed in `src/build_report.py`, and re-exported).
+1. **Hard-coded rough estimates instead of computing them (`src/recommend.py`):** While drafting the flip-assumption note, AI initially wrote `~10–15%` daytime spillover and later `>25–30%` order loss instead of computing exact thresholds. Checking the math replaced both with live formulas: same-rate day-shift flip **`3.83%–7.99%`** (at avg day margin) / **`4.94%–10.31%`** (at night-sized basket margin), and break-even order losses of **`7.29%`** (Mumbai), **`17.25%`** (Bengaluru), and **`12.55%`** (combined).
+2. **Comparing `SBEN01` against the wrong break-even (`docs/cfo_memo.md`):** An earlier memo line said `SBEN01` cleared the network break-even `47.22` at `46.21` orders/store-night. Re-checking showed `SBEN01` clears **its own** store break-even (`45.99`), not the network's `47.22`.
+3. **Misleading `% lift` sign on negative numbers (`src/experiment.py`):** Applying `(free / control - 1) × 100` to `night_margin_per_user_WITH_alloc_store_INR` printed **`+354.64%`** because *both* numbers were negative (`-24.58` vs `-5.41`). Reading the row alongside `diff = -19.17` caught that it meant **~355% more negative**, not a positive lift.
+4. **Minor implementation/formatting bugs caught by execution and visual review:** Deprecated `dt.dayofweek` in `src/clean.py` (fixed to `dt.day_of_week`), `AppTest.from_file` relative path bug in `tests/test_app.py`, and PDF layout issues (stray backslash escapes, orphaned heading, wrapped dates) caught visually and fixed.
 
 Full step-by-step log: `docs/ai_log.md`.
 

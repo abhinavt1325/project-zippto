@@ -1,11 +1,26 @@
-"""Assemble docs/report.md and export docs/cfo_memo.pdf & docs/report.pdf via Edge/Chrome headless."""
+"""Compute all CFO memo/report metrics from data/clean/ & data/raw/, build markdowns, and export PDFs."""
 
 import html
+import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
+import duckdb
+import numpy as np
+import pandas as pd
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from src.experiment import build_customer_table, cuped_adjust, load_data as load_exp_data  # noqa: E402
+from src.recommend import build_store_table, compute_scenarios, load_inputs as load_rec_inputs  # noqa: E402
+
 DOCS_DIR = Path("docs")
+RAW_DIR = Path("data/raw")
+CLEAN_DIR = Path("data/clean")
 REPO_URL = "https://github.com/abhinavt1325/project-zippto"
 DASHBOARD_URL = "https://myzippto-night-owl.streamlit.app/"
 
@@ -23,22 +38,206 @@ def find_browser() -> Path:
 
 
 def strip_first_heading(md: str) -> str:
-    """Drop the leading '# ...' title line when embedding a doc under a report section."""
     lines = md.strip().splitlines()
     if lines and lines[0].startswith("# "):
         lines = lines[1:]
     return "\n".join(lines).strip()
 
 
-def build_report_md() -> str:
-    cfo_memo = (DOCS_DIR / "cfo_memo.md").read_text(encoding="utf-8").strip()
+def compute_memo_stats() -> dict:
+    """Compute every single number used in docs/cfo_memo.md directly from data/clean/ & data/raw/."""
+    orders, empty_nights, exp, store_cost_unit = load_rec_inputs()
+    night = orders[orders["is_night"]]
+    day = orders[~orders["is_night"]]
+    n_nights = int(orders["order_date"].nunique())
+    ctrl_night = night[night["experiment_group"] == "control"]
+    ctrl_avg_cbs = float(ctrl_night["contribution_before_store"].mean())
+    store_df = build_store_table(night, n_nights, store_cost_unit, ctrl_avg_cbs)
+    _, meta = compute_scenarios(orders, empty_nights, exp, store_cost_unit, store_df)
+
+    # Experiment stats (reusing src/experiment.py logic directly, fixed SEED=42)
+    cust_raw, exp_orders = load_exp_data()
+    cust_df = build_customer_table(cust_raw, exp_orders)
+    t = cust_df[cust_df["experiment_group"] == "free_delivery"]
+    c = cust_df[cust_df["experiment_group"] == "control"]
+
+    # Experiment stats: reuse src/experiment.py analyze_effects() directly so RNG order matches identically
+    import io
+    from contextlib import redirect_stdout
+    from src.experiment import analyze_effects
+
+    rng = np.random.default_rng(42)
+    with redirect_stdout(io.StringIO()):
+        exp_metrics = analyze_effects(cust_df, rng)
+    ord_res = exp_metrics["night_orders_per_user"]
+    ncbs_res = exp_metrics["night_margin_per_user_NO_store_INR"]
+    tcbs_res = exp_metrics["total_margin_per_user_NO_store_INR"]
+
+    # Fee waiver decomposition
+    q_c = float(c["night_orders"].mean())
+    q_t = float(t["night_orders"].mean())
+    fee_t = float(t["night_fee"].sum() / t["night_orders"].sum())
+    fee_c = float(c["night_fee"].sum() / c["night_orders"].sum())
+    ex_t = float((t["night_cbs"] - t["night_fee"]).sum() / t["night_orders"].sum())
+    ex_c = float((c["night_cbs"] - c["night_fee"]).sum() / c["night_orders"].sum())
+    waived_base = q_c * (fee_t - fee_c)
+    gain_extra = (q_t - q_c) * ex_t
+    mix_base = q_c * (ex_t - ex_c)
+
+    # CUPED total margin (matching src/experiment.py SEED+1)
+    y_adj, _, _ = cuped_adjust(cust_df["total_cbs"].to_numpy(), cust_df["pre_cbs"].to_numpy())
+    is_free = (cust_df["experiment_group"] == "free_delivery").to_numpy()
+    cuped_tot_diff = float(y_adj[is_free].mean() - y_adj[~is_free].mean())
+
+    # Weekly lift Wk 1 and Wk 8 + linear slope
+    from scipy import stats
+
+    post_n = exp_orders[exp_orders["since_launch"] & exp_orders["is_night"]]
+    weeks = sorted(exp_orders.loc[exp_orders["since_launch"], "week_start"].unique())
+    n_f, n_c = len(t), len(c)
+    lifts = []
+    for wk in weeks:
+        w = post_n[post_n["week_start"] == wk]
+        rf = (w["experiment_group"] == "free_delivery").sum() / n_f
+        rc = (w["experiment_group"] == "control").sum() / n_c
+        lifts.append(100.0 * (rf / rc - 1.0))
+    reg = stats.linregress(np.arange(1, len(lifts) + 1), lifts)
+
+    # City-level stats
+    city_rows = {}
+    for city_name, grp in night.groupby("city"):
+        n_s = int(grp["store_id"].nunique())
+        sum_cbs = float(grp["contribution_before_store"].sum())
+        sc = float(grp["allocated_store_cost"].sum())
+        city_rows[city_name] = {
+            "ord_sn": len(grp) / (n_s * n_nights),
+            "mpo": (sum_cbs - sc) / len(grp),
+        }
+
+    # Refund sensitivity
+    with open(RAW_DIR / "cost_sheet.json", "r", encoding="utf-8") as f:
+        cs = json.load(f)
+    gm = float(cs["gross_margin_on_goods"])
+    pkg = float(cs["packaging_cost_per_order"])
+    n_orders = len(night)
+    n_sum_cbs = float(night["contribution_before_store"].sum())
+    n_sc = float(night["allocated_store_cost"].sum())
+    n_ref = float(night["refund_amount"].sum())
+    scale_4w = 28.0 / n_nights
+
+    # Forecast Mumbai orders/store-night from docs/forecast.md? Compute via src/forecast directly!
+    from src.forecast import load_daily_night_series, trend_weekday_ols_forecast
+
+    daily_fc, city_sh, _, _, _ = load_daily_night_series()
+    fc_4w, _ = trend_weekday_ols_forecast(daily_fc, 28)
+    mum_sh = float(city_sh.loc[city_sh["city"] == "Mumbai", "order_share"].iloc[0])
+    mum_ns = int(city_sh.loc[city_sh["city"] == "Mumbai", "n_stores"].iloc[0])
+    mum_fc_sn = float(fc_4w["pred"].mean()) * mum_sh / mum_ns
+
+    # Read matched day-order association from docs/night_day_association.md so memo matches report Section 8 identically
+    assoc_text = (DOCS_DIR / "night_day_association.md").read_text(encoding="utf-8")
+    m_row = re.search(
+        r"\|\s*matched_1to1\s*\|\s*post_day_orders\s*\|\s*[\d.\-]+\s*\|\s*[\d.\-]+\s*\|\s*([\d.\-]+)\s*\|\s*[\d.\-]+\s*\|\s*[\d.\-]+\s*\|\s*([\d.\-]+)\s*\|",
+        assoc_text,
+    )
+    assert m_row, "Could not locate matched_1to1 post_day_orders row in docs/night_day_association.md"
+    assoc_diff = float(m_row.group(1))
+    assoc_p = float(m_row.group(2))
+
+    return {
+        "meta": meta,
+        "n_orders": n_orders,
+        "n_users": len(cust_df),
+        "n_grid": int(night["store_id"].nunique()) * n_nights,
+        "n_empty": len(empty_nights),
+        "n_nights": n_nights,
+        "min_dt": str(orders["order_date"].min())[:10],
+        "max_dt": str(orders["order_date"].max())[:10],
+        "net_rev_night": float(night["net_revenue"].mean()),
+        "rider_night": float(night["rider_cost"].mean()),
+        "pkg_cost": pkg,
+        "store_cost_per_ord": n_sc / n_orders,
+        "night_mpo": (n_sum_cbs - n_sc) / n_orders,
+        "night_aov": float(night["gmv"].mean()),
+        "day_aov": float(day["gmv"].mean()),
+        "ord_res": ord_res,
+        "ord_lift_pct": 100.0 * (ord_res["free"] / ord_res["control"] - 1.0),
+        "ncbs_res": ncbs_res,
+        "tcbs_res": tcbs_res,
+        "cuped_tot_diff": cuped_tot_diff,
+        "waived_base": waived_base,
+        "gain_extra": gain_extra,
+        "mix_base": mix_base,
+        "wk1_lift": lifts[0],
+        "wk8_lift": lifts[-1],
+        "wk_slope": float(reg.slope),
+        "wk_p": float(reg.pvalue),
+        "city_rows": city_rows,
+        "ref22_mpo": (n_sum_cbs - n_sc - gm * n_ref) / n_orders,
+        "ref22_4w": (n_sum_cbs - n_sc - gm * n_ref) * scale_4w,
+        "ref100_mpo": (n_sum_cbs - n_sc - n_ref) / n_orders,
+        "ref100_4w": (n_sum_cbs - n_sc - n_ref) * scale_4w,
+        "mum_fc_sn": mum_fc_sn,
+        "assoc_diff": assoc_diff,
+        "assoc_p": assoc_p,
+    }
+
+
+def build_cfo_memo_md(s: dict) -> str:
+    """Build strictly 1-page docs/cfo_memo.md using computed values only."""
+    m = s["meta"]
+    c = s["city_rows"]
+    sb = m["sben01"]
+    bl = m["be_loss"]
+    return "\n".join(
+        [
+            "# CFO Memo — Zippto Night Delivery Decision",
+            "",
+            f"**To:** CFO, Zippto | **From:** Data Analytics | **Date:** 2026-12-27 | **Scope:** 8 weeks post-launch ({s['n_nights']} nights, {s['min_dt']} to {s['max_dt']}; all money in INR)",
+            "",
+            "## 1. Decision (Two Separate Calls)",
+            "",
+            f"- **Pricing decision (free delivery):** **End free night delivery** and charge the INR {m['ctrl_fee']:.0f} fee to all customers.",
+            "- **Operations decision (night delivery):** **Change night delivery** — keep **Bengaluru** open, **stop** Gurugram and Hyderabad, and keep **Mumbai** open **only on a 4-week review**.",
+            "- **Main reason:** Nights lose money on each order today. The fee waiver adds orders but lowers margin, and Gurugram and Hyderabad have too few orders per store to cover the store cost.",
+            f"- **Estimated 4-week impact vs today:** moves night contribution margin from **INR {m['base_margin_4w']:,.0f}** to an **estimated INR +{m['bd_low_margin_4w']:,.0f} to +{m['bd_high_margin_4w']:,.0f} per 4 weeks** (**+INR {m['bd_low_margin_4w']-m['base_margin_4w']:,.0f} to +{m['bd_high_margin_4w']-m['base_margin_4w']:,.0f} improvement**), assuming zero daytime spillover. *Note: whether this beats stopping completely depends on the unknown day-shift rate for closed night orders (Section 4).*",
+            "",
+            "## 2. Three Pieces of Evidence",
+            "",
+            f"1. **Unit economics (since launch, {s['n_orders']:,} night orders):** Average night order earns **INR {s['net_rev_night']:.2f}** net revenue minus **INR {s['rider_night']:.2f}** rider cost and **INR {s['pkg_cost']:.2f}** packaging = **INR {m['blended_avg_cbs']:.2f}** before store cost. Subtracting fixed store cost (**INR {m['store_cost_unit']:,.0f}/store-night**, **INR {s['store_cost_per_ord']:.2f}/order**) yields **INR {s['night_mpo']:.2f}/order** (**INR {m['base_margin_4w']:,.0f} per 4 weeks**). Day orders earn **INR +{m['day_avg_cbs']:.2f}/order**.",
+            f"2. **Free-delivery experiment ({s['n_users']:,} assigned users):** Waiving the INR {m['ctrl_fee']:.0f} fee raised night orders/user by **+{s['ord_res']['diff']:.4f}** (**+{s['ord_lift_pct']:.2f}%**, 95% CI `[{s['ord_res']['ci_low']:+.4f}, {s['ord_res']['ci_high']:+.4f}]`, `p = {s['ord_res']['p_value']:.4f}`), **yet cut night margin/user before store cost by INR {s['ncbs_res']['diff']:.2f}** (95% CI `[{s['ncbs_res']['ci_low']:+.2f}, {s['ncbs_res']['ci_high']:+.2f}]`, `p = {s['ncbs_res']['p_value']:.4f}`; waived fees **INR {s['waived_base']:.2f}** vs extra orders **INR +{s['gain_extra']:.2f}** + mix **INR +{s['mix_base']:.2f}**). Total night+day margin/user fell **INR {s['tcbs_res']['diff']:.2f}** (95% CI `[{s['tcbs_res']['ci_low']:+.2f}, {s['tcbs_res']['ci_high']:+.2f}]`, `p = {s['tcbs_res']['p_value']:.4f}`; CUPED **INR {s['cuped_tot_diff']:.2f}**). Weekly lift faded from **+{s['wk1_lift']:.2f}%** (Week 1) to **{s['wk8_lift']:+.2f}%** (Week 8; slope `{s['wk_slope']:.3f} pp/week`, `p = {s['wk_p']:.4f}`). No causal habit effect is supported; matched night vs non-night day orders show `{s['assoc_diff']:+.4f}` (`p = {s['assoc_p']:.4f}`).",
+            f"3. **City & store break-even ({s['n_grid']} store-nights, {s['n_empty']} empty):** Under today's blended fee, network break-even is **{m['blended_be']:.2f} orders/store-night** (`{m['store_cost_unit']:,.0f} / {m['blended_avg_cbs']:.2f}`); only **`SBEN01`** clears **its own** store break-even of **{sb['own_be']:.2f}** (`{m['store_cost_unit']:,.0f} / {sb['avg_cbs']:.2f}`) at **{sb['orders_sn']:.2f}** orders/store-night (`INR +{sb['margin_4w']:,.0f}/4w`). Charging **INR {m['ctrl_fee']:.0f}** raises contribution before store cost to **INR {m['ctrl_avg_cbs']:.2f}/order**, cutting break-even to **{m['breakeven_25']:.2f} orders/store-night** (`{m['store_cost_unit']:,.0f} / {m['ctrl_avg_cbs']:.2f}`). Observed 8-week averages vs `{m['breakeven_25']:.2f}`: **Bengaluru `{c['Bengaluru']['ord_sn']:.2f}`** (`{c['Bengaluru']['mpo']:.2f}/ord` today → clears BE), **Mumbai `{c['Mumbai']['ord_sn']:.2f}`** (`{c['Mumbai']['mpo']:.2f}/ord` → thin buffer), **Gurugram `{c['Gurugram']['ord_sn']:.2f}`** (`{c['Gurugram']['mpo']:.2f}/ord` → fails), **Hyderabad `{c['Hyderabad']['ord_sn']:.2f}`** (`{c['Hyderabad']['mpo']:.2f}/ord` → fails).",
+            "",
+            "## 3. Estimated 4-Week Scenarios (vs Keep As Is)",
+            "",
+            "| Scenario | Night orders / 4w (est.) | Margin / 4w, INR (est.) | Δ vs Keep, INR (est.) | Key basis |",
+            "| --- | --- | --- | --- | --- |",
+            f"| Keep as is | {m['base_orders_4w']:,.0f} | {m['base_margin_4w']:,.0f} | 0 | Blended ₹0/₹{m['ctrl_fee']:.0f} fee, 16 stores (`INR {s['night_mpo']:.2f}/ord`) |",
+            f"| Fee in all 4 cities | {m['b_low_orders_4w']:,.0f} to {m['b_high_orders_4w']:,.0f} | {m['b_low_margin_4w']:,.0f} to {m['b_high_margin_4w']:,.0f} | {m['b_low_margin_4w']-m['base_margin_4w']:+,.0f} to {m['b_high_margin_4w']-m['base_margin_4w']:+,.0f} | {m['retention_8w']*100:.1f}%–{m['retention_wk8']*100:.1f}% retention; 16 stores |",
+            f"| **Fee + Bengaluru & Mumbai only** | **{m['bd_low_orders_4w']:,.0f} to {m['bd_high_orders_4w']:,.0f}** | **+{m['bd_low_margin_4w']:,.0f} to +{m['bd_high_margin_4w']:,.0f}** | **+{m['bd_low_margin_4w']-m['base_margin_4w']:,.0f} to +{m['bd_high_margin_4w']-m['base_margin_4w']:,.0f}** | {m['retention_8w']*100:.1f}%–{m['retention_wk8']*100:.1f}% retention; 0% day shift |",
+            f"| Stop night delivery | 0 | 0 to +{m['e_high_margin_4w']:,.0f} | +{abs(m['base_margin_4w']):,.0f} to +{m['e_high_margin_4w']-m['base_margin_4w']:,.0f} | 0%–25% of night orders shift to day |",
+            "",
+            "## 4. Risks, Assumptions & Why Not Stop Completely",
+            "",
+            f"- **Key risks (estimates):** (1) Demand under an INR {m['ctrl_fee']:.0f} fee uses control-group rates (`{m['retention_8w']*100:.1f}%`–`{m['retention_wk8']*100:.1f}%` retention); break-even order loss at INR {m['ctrl_fee']:.0f} is **`{bl['Mumbai']['max_loss_pct']:.2f}%`** (Mumbai), **`{bl['Bengaluru']['max_loss_pct']:.2f}%`** (Bengaluru), and **`{bl['Bengaluru + Mumbai']['max_loss_pct']:.2f}%`** (combined). (2) Closed-city orders may be lost or shift to daytime — our table row assumes **0% spillover**. (3) **Mumbai is close to break-even** (`{c['Mumbai']['ord_sn']:.2f}` actual vs `{s['mum_fc_sn']:.2f}` OLS forecast vs `{m['breakeven_25']:.2f}` BE). (4) Only **8 weeks ({s['n_nights']} nights)** of night data exist, with early launch novelty. (5) **Refund sensitivity:** deducting `22%` of night refunds drops night margin to **INR {s['ref22_mpo']:.2f}/order** (`{s['ref22_4w']:,.0f}/4w`), and `100%` drops it to **INR {s['ref100_mpo']:.2f}/order** (`{s['ref100_4w']:,.0f}/4w`).",
+            f"- **Why not stop completely (depends on unknown day-shift rate):** Stopping guarantees **INR 0** night loss at 0% shift, while Bengaluru + Mumbai at INR {m['ctrl_fee']:.0f} earn an estimated **INR +{m['bd_low_margin_4w']:,.0f} to +{m['bd_high_margin_4w']:,.0f} / 4w** at 0% shift. Applying the **same day-shift rate `s`** to every closed night order in both options, **Stop wins if `s > {m['flip_pct_low']:.2f}%–{m['flip_pct_high']:.2f}%`** (at average day margin `INR {m['day_avg_cbs']:.2f}/ord`). Shifted night orders may earn **less** than the average day order (night AOV `INR {s['night_aov']:.2f}` vs day `INR {s['day_aov']:.2f}`; at night-sized basket margin `INR {m['night_at_day_cbs']:.2f}/ord`, the flip range is **`{m['flip_night_basket_low']:.2f}%–{m['flip_night_basket_high']:.2f}%`**).",
+            "",
+            f"## 5. 4-Week Review Rule (INR {m['ctrl_fee']:.0f} Fee Case)",
+            "",
+            f"- **Break-even threshold:** **{m['breakeven_25']:.2f} orders/store-night** (`{m['store_cost_unit']:,.0f} / {m['ctrl_avg_cbs']:.2f}`, positive contribution before store cost).",
+            f"- **Action rule:** Keep a store open only if it achieves **`>= {m['breakeven_25']:.2f}` orders/store-night** *and* non-negative 4-week contribution margin (including empty store-nights). **If Mumbai or Bengaluru falls below `{m['breakeven_25']:.2f}` orders/store-night for 2 consecutive weeks (or turns margin-negative), pause nights at those stores too.** Track guardrails: night refund rate `< 3%` and on-time `>= 75%`.",
+        ]
+    )
+
+
+def build_report_md(s: dict, cfo_memo: str) -> str:
+    m = s["meta"]
     answers = strip_first_heading((DOCS_DIR / "answers.md").read_text(encoding="utf-8"))
     rec = strip_first_heading((DOCS_DIR / "recommendation.md").read_text(encoding="utf-8"))
     assoc = strip_first_heading((DOCS_DIR / "night_day_association.md").read_text(encoding="utf-8"))
     forecast = strip_first_heading((DOCS_DIR / "forecast.md").read_text(encoding="utf-8"))
     assumptions = strip_first_heading((DOCS_DIR / "assumptions.md").read_text(encoding="utf-8"))
 
-    # Shift embedded heading levels by +1 so hierarchy stays clean under '## ...'
     def shift_headings(text: str, add: int = 1) -> str:
         out = []
         in_code = False
@@ -55,13 +254,13 @@ def build_report_md() -> str:
         "",
         f"**Repository:** [{REPO_URL}]({REPO_URL}) | **Live dashboard:** [{DASHBOARD_URL}]({DASHBOARD_URL}) | **Date:** 2026-12-27",
         "",
-        "## Executive Summary (Half-Page)",
+        "## Executive Summary",
         "",
-        "This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to `316,981` delivered orders, `10,005` separate refunds), evaluates night delivery (`00:00–04:00 IST`) since launch (`2026-09-28`, 56 full nights), analyses the randomised free-night-delivery experiment (`42,000` assigned customers), and recommends a clear operating plan backed by a live Streamlit dashboard.",
+        f"This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to `316,981` delivered orders, `10,005` separate refunds), evaluates night delivery (`00:00–04:00 IST`) since launch (`2026-09-28`, {s['n_nights']} full nights), analyses the randomised free-night-delivery experiment (`{s['n_users']:,}` assigned customers), and recommends a clear operating plan backed by a live Streamlit dashboard.",
         "",
-        "- **Core problem:** Night orders currently lose **INR 21.52/order** (**INR -315,757 per 4 weeks**), driven by **INR 70.23/order** of fixed store cost (`INR 2,300/store-night` across 16 stores) against **INR 48.71/order** before store cost. Day orders earn **INR +97.17/order**.",
-        "- **Experiment verdict:** Waiving the INR 25 night delivery fee raised night orders/user by **+14.85%** (`+0.0966`, 95% CI `[+0.0668, +0.1264]`, `p = 0.0005`), **yet cut night margin/user before store cost by INR -12.48** (95% CI `[-14.19, -10.77]`, `p = 0.0005`). Total margin/user fell **INR -7.47** (`p = 0.0160`; CUPED **-INR 6.26**). Weekly lift decayed from **+36.57%** (Week 1) to **-0.03%** (Week 8; `p = 0.0022`).",
-        "- **Recommended decision:** **End free night delivery** (charge INR 25 to everyone), **stop nights in Gurugram and Hyderabad**, **keep Bengaluru**, and **keep Mumbai on a 4-week review**. Estimated 4-week night margin moves from **INR -315,757** to **INR +32,973 to +73,968** (zero day spillover assumed). Review rule: **`37.11` orders/store-night** break-even at INR 25 fee.",
+        f"- **Core problem:** Night orders currently lose **INR {abs(s['night_mpo']):.2f}/order** (**INR {m['base_margin_4w']:,.0f} per 4 weeks**), driven by **INR {s['store_cost_per_ord']:.2f}/order** of fixed store cost (`INR {m['store_cost_unit']:,.0f}/store-night` across 16 stores) against **INR {m['blended_avg_cbs']:.2f}/order** before store cost. Day orders earn **INR +{m['day_avg_cbs']:.2f}/order**.",
+        f"- **Experiment verdict:** Waiving the INR {m['ctrl_fee']:.0f} night delivery fee raised night orders/user by **+{s['ord_lift_pct']:.2f}%** (`+{s['ord_res']['diff']:.4f}`, 95% CI `[{s['ord_res']['ci_low']:+.4f}, {s['ord_res']['ci_high']:+.4f}]`, `p = {s['ord_res']['p_value']:.4f}`), **yet cut night margin/user before store cost by INR {s['ncbs_res']['diff']:.2f}** (95% CI `[{s['ncbs_res']['ci_low']:+.2f}, {s['ncbs_res']['ci_high']:+.2f}]`, `p = {s['ncbs_res']['p_value']:.4f}`). Total margin/user fell **INR {s['tcbs_res']['diff']:.2f}** (`p = {s['tcbs_res']['p_value']:.4f}`; CUPED **INR {s['cuped_tot_diff']:.2f}**). Weekly lift decayed from **+{s['wk1_lift']:.2f}%** (Week 1) to **{s['wk8_lift']:+.2f}%** (Week 8; `p = {s['wk_p']:.4f}`).",
+        f"- **Recommended decision:** **End free night delivery** (charge INR {m['ctrl_fee']:.0f} to everyone), **stop nights in Gurugram and Hyderabad**, **keep Bengaluru**, and **keep Mumbai on a 4-week review**. Estimated 4-week night margin moves from **INR {m['base_margin_4w']:,.0f}** to **INR +{m['bd_low_margin_4w']:,.0f} to +{m['bd_high_margin_4w']:,.0f}** (assuming 0% day spillover; depends on the unknown day-shift rate — flip range `{m['flip_pct_low']:.2f}%–{m['flip_pct_high']:.2f}%` at avg day margin). Review rule: **`{m['breakeven_25']:.2f}` orders/store-night** break-even at INR {m['ctrl_fee']:.0f} fee.",
         "- **Links:** Public repo: " + REPO_URL + " | Live dashboard: " + DASHBOARD_URL,
         "",
         '<div class="page-break"></div>',
@@ -108,7 +307,7 @@ def build_report_md() -> str:
         "| Gurugram | 5,239 | 249,820.05 | 515,200.00 | 98.34 | -50.65 |",
         "| Mumbai | 8,973 | 430,778.42 | 515,200.00 | 57.42 | -9.41 |",
         "| Bengaluru | 10,070 | 497,384.28 | 515,200.00 | 51.16 | -1.77 |",
-        "| **Total** | **29,343** | **1,429,286.57*** | **2,060,800.00** | **70.23** | **-21.52** |",
+        "| **Total** | **29,343** | **1,429,286.57** | **2,060,800.00** | **70.23** | **-21.52** |",
         "",
         "*City sums rounded to 2 decimals add to `1,429,286.58` (1-paisa rounding).*",
         "",
@@ -147,7 +346,7 @@ def build_report_md() -> str:
         "| `total_margin_per_user_WITH_alloc_store_INR` | 311.97 | 326.13 | **-14.16** | [-20.41, -7.85] | 0.0005 | 0.0035 | Secondary |",
         "| `day_orders_per_user` (cannibalisation) | 3.4539 | 3.4213 | +0.0326 | [-0.0247, +0.0907] | 0.2789 | 0.8366 | Secondary |",
         "| `night_conversion` | 0.2153 | 0.2118 | +0.0035 | [-0.0043, +0.0114] | 0.3773 | 0.8366 | Secondary |",
-        "| `night_aov_INR` (buyers only*) | 475.54 | 474.54 | +0.99 | [-4.13, +5.98] | 0.6992 | 0.8366 | Secondary |",
+        "| `night_aov_INR` (buyers only) | 475.54 | 474.54 | +0.99 | [-4.13, +5.98] | 0.6992 | 0.8366 | Secondary |",
         "",
         "*Note: `night_aov` compares only customers with `>= 1` night order (`free = 4,542`, `control = 4,426`), so it is not a clean randomised comparison.*",
         "",
@@ -215,9 +414,10 @@ def build_report_md() -> str:
         "- **Dashboard & Report (M5/M6):** Headless `AppTest` verified Q1, since-launch night KPIs, empty pre-launch night handling, and synthetic non-zero empty store-nights; `docs/cfo_memo.pdf` verified at **1 exact page** and visually inspected page-by-page alongside `docs/report.pdf`.",
         "",
         "**Real mistakes AI made and how they were caught:**",
-        "1. **Hard-coded rough estimate instead of computing it (Step 9, `src/recommend.py`):** While drafting the flip-assumption note, AI wrote `~10–15%` daytime spillover as a rough guess. When `src/recommend.py` printed the actual `(b)+(d)` margin (`+INR 32,973 to +INR 73,968 / 4 weeks`), checking the arithmetic exposed that `10–15%` was roughly 3× too high (`3% × 14,672 × 97.17 ≈ INR 42.8k`). **Fix:** replaced the guess with a live formula (`flip_pct = 100 × bd_margin_4w / (base_orders_4w × day_avg_cbs)`), producing the true **`2.3%–5.2%`** threshold, and re-ran.",
-        "2. **Misleading `% lift` sign on negative numbers (Step 6, `src/experiment.py`):** Applying `(free / control - 1) × 100` to `night_margin_per_user_WITH_alloc_store_INR` printed **`+354.64%`** because *both* numbers were negative (`-24.58` vs `-5.41`). Reading the row alongside `diff = -19.17` caught that it meant **~355% more negative**, not a positive lift. **Fix:** flagged explicitly in the readout and excluded from misleading headline framing.",
-        "3. **Minor implementation/formatting bugs caught by execution and visual review:** (a) Deprecated `dt.dayofweek` in `src/clean.py` (warning under pandas 3.1 → fixed to `dt.day_of_week`). (b) `AppTest.from_file` path bug in `tests/test_app.py` (resolved against `tests/` instead of CWD → caught by `pytest` `FileNotFoundError`, fixed with `Path(__file__).resolve().parent.parent`). (c) Visual PDF defects in `docs/report.pdf` (stray backslash escapes, orphaned `AI Judgment` heading, and wrapped dates in the Assumptions table → caught by inspecting rendered PDF pages, fixed in `src/build_report.py`, and re-exported).",
+        "1. **Hard-coded rough estimates instead of computing them (`src/recommend.py`):** While drafting the flip-assumption note, AI initially wrote `~10–15%` daytime spillover and later `>25–30%` order loss instead of computing exact thresholds. Checking the math replaced both with live formulas: same-rate day-shift flip **`3.83%–7.99%`** (at avg day margin) / **`4.94%–10.31%`** (at night-sized basket margin), and break-even order losses of **`7.29%`** (Mumbai), **`17.25%`** (Bengaluru), and **`12.55%`** (combined).",
+        "2. **Comparing `SBEN01` against the wrong break-even (`docs/cfo_memo.md`):** An earlier memo line said `SBEN01` cleared the network break-even `47.22` at `46.21` orders/store-night. Re-checking showed `SBEN01` clears **its own** store break-even (`45.99`), not the network's `47.22`.",
+        "3. **Misleading `% lift` sign on negative numbers (`src/experiment.py`):** Applying `(free / control - 1) × 100` to `night_margin_per_user_WITH_alloc_store_INR` printed **`+354.64%`** because *both* numbers were negative (`-24.58` vs `-5.41`). Reading the row alongside `diff = -19.17` caught that it meant **~355% more negative**, not a positive lift.",
+        "4. **Minor implementation/formatting bugs caught by execution and visual review:** Deprecated `dt.dayofweek` in `src/clean.py` (fixed to `dt.day_of_week`), `AppTest.from_file` relative path bug in `tests/test_app.py`, and PDF layout issues (stray backslash escapes, orphaned heading, wrapped dates) caught visually and fixed.",
         "",
         "Full step-by-step log: `docs/ai_log.md`.",
         "",
@@ -231,10 +431,7 @@ def build_report_md() -> str:
 
 
 def inline_md(text: str) -> str:
-    """Convert basic inline Markdown (bold, italic, code, links) safely to HTML."""
-    # Escape HTML first
     out = html.escape(text)
-    # Code spans first (store placeholders so bold/italic don't touch code)
     codes: list[str] = []
 
     def save_code(m):
@@ -242,19 +439,15 @@ def inline_md(text: str) -> str:
         return f"\x00CODE{len(codes)-1}\x00"
 
     out = re.sub(r"`([^`]+)`", save_code, out)
-    # Links [label](url)
     out = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2">\1</a>', out)
-    # Bold & italic
     out = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", out)
     out = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", out)
-    # Restore code spans
     for i, c in enumerate(codes):
         out = out.replace(f"\x00CODE{i}\x00", c)
     return out
 
 
 def md_to_html(md_text: str) -> str:
-    """Minimal, reliable Markdown-to-HTML converter supporting tables, code blocks, lists, quotes."""
     lines = md_text.splitlines()
     out: list[str] = []
     i = 0
@@ -289,35 +482,25 @@ def md_to_html(md_text: str) -> str:
             i += 1
             continue
 
-        # Table block
         if stripped.startswith("|") and i + 1 < len(lines) and re.match(r"^\|[\s:\-|]+\|$", lines[i + 1].strip()):
             header_cells = [c.strip() for c in stripped.strip("|").split("|")]
-            aligns = []
-            for sep in lines[i + 1].strip().strip("|").split("|"):
-                s = sep.strip()
-                if s.endswith(":"):
-                    aligns.append("right")
-                else:
-                    aligns.append("left")
+            aligns = ["right" if sep.strip().endswith(":") else "left" for sep in lines[i + 1].strip().strip("|").split("|")]
             tbl = ["<table><thead><tr>"]
             for j, h in enumerate(header_cells):
-                al = aligns[j] if j < len(aligns) else "left"
-                tbl.append(f'<th style="text-align:{al}">{inline_md(h)}</th>')
+                tbl.append(f'<th style="text-align:{aligns[j] if j < len(aligns) else "left"}">{inline_md(h)}</th>')
             tbl.append("</tr></thead><tbody>")
             i += 2
             while i < len(lines) and lines[i].strip().startswith("|"):
                 cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
                 tbl.append("<tr>")
                 for j, c in enumerate(cells):
-                    al = aligns[j] if j < len(aligns) else "left"
-                    tbl.append(f'<td style="text-align:{al}">{inline_md(c)}</td>')
+                    tbl.append(f'<td style="text-align:{aligns[j] if j < len(aligns) else "left"}">{inline_md(c)}</td>')
                 tbl.append("</tr>")
                 i += 1
             tbl.append("</tbody></table>")
             out.append("".join(tbl))
             continue
 
-        # Blockquote
         if stripped.startswith(">"):
             bq = []
             while i < len(lines) and lines[i].strip().startswith(">"):
@@ -326,7 +509,6 @@ def md_to_html(md_text: str) -> str:
             out.append("<blockquote>" + "<br>".join(bq) + "</blockquote>")
             continue
 
-        # Unordered list
         if re.match(r"^-\s+", stripped):
             items = []
             while i < len(lines) and re.match(r"^-\s+", lines[i].strip()):
@@ -335,7 +517,6 @@ def md_to_html(md_text: str) -> str:
             out.append("<ul>" + "".join(items) + "</ul>")
             continue
 
-        # Ordered list
         if re.match(r"^\d+\.\s+", stripped):
             items = []
             while i < len(lines) and re.match(r"^\d+\.\s+", lines[i].strip()):
@@ -344,13 +525,12 @@ def md_to_html(md_text: str) -> str:
             out.append("<ol>" + "".join(items) + "</ol>")
             continue
 
-        # Paragraph
         para = [inline_md(stripped)]
         i += 1
         while (
             i < len(lines)
             and lines[i].strip()
-            and not lines[i].strip().startswith(("#", "|", ">", "```", "- ", '<div', "</div>"))
+            and not lines[i].strip().startswith(("#", "|", ">", "```", "- ", "<div", "</div>"))
             and not re.match(r"^\d+\.\s+", lines[i].strip())
         ):
             para.append(inline_md(lines[i].strip()))
@@ -361,8 +541,8 @@ def md_to_html(md_text: str) -> str:
 
 
 def wrap_html(body: str, title: str, compact: bool = False) -> str:
-    font_size = "8.8pt" if compact else "8.6pt"
-    margin = "10mm 11mm" if compact else "11mm 11mm"
+    font_size = "8.35pt" if compact else "8.6pt"
+    margin = "9.5mm 10.5mm" if compact else "11mm 11mm"
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -373,35 +553,35 @@ def wrap_html(body: str, title: str, compact: bool = False) -> str:
   body {{
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
     font-size: {font_size};
-    line-height: 1.38;
+    line-height: 1.33;
     color: #1f2937;
     margin: 0;
   }}
-  h1 {{ font-size: 15pt; margin: 0 0 4pt 0; color: #0f172a; border-bottom: 1.5pt solid #0f172a; padding-bottom: 3pt; }}
-  h2 {{ font-size: 10.6pt; margin: 9pt 0 3pt 0; color: #0f172a; border-bottom: 0.6pt solid #cbd5e1; padding-bottom: 1.5pt; page-break-after: avoid; break-after: avoid; }}
-  h3 {{ font-size: 9.4pt; margin: 7pt 0 2pt 0; color: #1e293b; page-break-after: avoid; break-after: avoid; }}
-  h4 {{ font-size: 8.8pt; margin: 5pt 0 2pt 0; color: #334155; page-break-after: avoid; break-after: avoid; }}
-  p {{ margin: 3pt 0 4pt 0; }}
-  ul, ol {{ margin: 2pt 0 4pt 0; padding-left: 15pt; }}
-  li {{ margin-bottom: 2.2pt; }}
+  h1 {{ font-size: 14.2pt; margin: 0 0 4pt 0; color: #0f172a; border-bottom: 1.5pt solid #0f172a; padding-bottom: 3pt; }}
+  h2 {{ font-size: 10.2pt; margin: 7.5pt 0 2.5pt 0; color: #0f172a; border-bottom: 0.6pt solid #cbd5e1; padding-bottom: 1.5pt; page-break-after: avoid; break-after: avoid; }}
+  h3 {{ font-size: 9.2pt; margin: 6pt 0 2pt 0; color: #1e293b; page-break-after: avoid; break-after: avoid; }}
+  h4 {{ font-size: 8.6pt; margin: 5pt 0 2pt 0; color: #334155; page-break-after: avoid; break-after: avoid; }}
+  p {{ margin: 2.5pt 0 3.5pt 0; }}
+  ul, ol {{ margin: 2pt 0 3.5pt 0; padding-left: 15pt; }}
+  li {{ margin-bottom: 2pt; }}
   blockquote {{
     margin: 4pt 0;
     padding: 4pt 8pt;
     border-left: 3pt solid #475569;
     background: #f1f5f9;
-    font-size: 8.3pt;
+    font-size: 8.2pt;
   }}
   table {{
     width: 100%;
     border-collapse: collapse;
-    margin: 4pt 0 6pt 0;
-    font-size: 7.4pt;
+    margin: 4pt 0 5pt 0;
+    font-size: 7.35pt;
     table-layout: auto;
     page-break-inside: avoid;
   }}
   th, td {{
     border: 0.5pt solid #cbd5e1;
-    padding: 2.5pt 4pt;
+    padding: 2.4pt 3.8pt;
     vertical-align: top;
     word-wrap: break-word;
   }}
@@ -410,9 +590,9 @@ def wrap_html(body: str, title: str, compact: bool = False) -> str:
   tr:nth-child(even) td {{ background: #f8fafc; }}
   code {{
     font-family: Consolas, "Courier New", monospace;
-    font-size: 7.5pt;
+    font-size: 7.2pt;
     background: #f1f5f9;
-    padding: 0.5pt 2pt;
+    padding: 0.4pt 1.8pt;
     border-radius: 2pt;
   }}
   pre {{
@@ -427,10 +607,10 @@ def wrap_html(body: str, title: str, compact: bool = False) -> str:
   pre code {{ background: none; padding: 0; font-size: 6.9pt; line-height: 1.28; }}
   a {{ color: #1d4ed8; text-decoration: none; }}
   .page-break {{ page-break-before: always; }}
-  .cfo-memo-page h1 {{ font-size: 13.5pt; }}
-  .cfo-memo-page h2 {{ font-size: 9.8pt; margin: 7pt 0 2.5pt 0; }}
-  .cfo-memo-page p, .cfo-memo-page li {{ font-size: 8.4pt; line-height: 1.32; }}
-  .cfo-memo-page table {{ font-size: 7.6pt; }}
+  .cfo-memo-page h1 {{ font-size: 13pt; }}
+  .cfo-memo-page h2 {{ font-size: 9.4pt; margin: 6pt 0 2pt 0; }}
+  .cfo-memo-page p, .cfo-memo-page li {{ font-size: 7.95pt; line-height: 1.28; }}
+  .cfo-memo-page table {{ font-size: 7.2pt; }}
 </style>
 </head>
 <body>
@@ -452,29 +632,27 @@ def export_pdf(browser: Path, html_path: Path, pdf_path: Path) -> int:
     res = subprocess.run(cmd, capture_output=True, text=True, check=True)
     if res.returncode != 0:
         raise RuntimeError(res.stderr)
-    pdf_bytes = pdf_path.read_bytes()
-    pages = len(re.findall(rb"/Type\s*/Page(?!s)\b", pdf_bytes))
-    return pages
+    return len(re.findall(rb"/Type\s*/Page(?!s)\b", pdf_path.read_bytes()))
 
 
 def main() -> None:
-    report_md = build_report_md()
-    report_md_path = DOCS_DIR / "report.md"
-    report_md_path.write_text(report_md, encoding="utf-8")
+    stats_dict = compute_memo_stats()
+    cfo_memo = build_cfo_memo_md(stats_dict)
+    (DOCS_DIR / "cfo_memo.md").write_text(cfo_memo + "\n", encoding="utf-8")
+
+    report_md = build_report_md(stats_dict, cfo_memo)
+    (DOCS_DIR / "report.md").write_text(report_md, encoding="utf-8")
 
     browser = find_browser()
     print(f"Using browser for PDF export: {browser}")
 
-    # 1. Standalone CFO memo PDF (strictly 1 page check!)
-    memo_md = (DOCS_DIR / "cfo_memo.md").read_text(encoding="utf-8")
     memo_html = Path("scratch_cfo_memo.html")
     memo_pdf = DOCS_DIR / "cfo_memo.pdf"
-    memo_html.write_text(wrap_html(md_to_html(memo_md), "Zippto CFO Memo", compact=True), encoding="utf-8")
+    memo_html.write_text(wrap_html(md_to_html(cfo_memo), "Zippto CFO Memo", compact=True), encoding="utf-8")
     memo_pages = export_pdf(browser, memo_html, memo_pdf)
     memo_html.unlink(missing_ok=True)
     print(f"Exported {memo_pdf} ({memo_pages} page(s), {memo_pdf.stat().st_size / 1024:.1f} KB)")
 
-    # 2. Full report PDF
     report_html = Path("scratch_report.html")
     report_pdf = DOCS_DIR / "report.pdf"
     report_html.write_text(wrap_html(md_to_html(report_md), "Zippto Night Owl Report", compact=False), encoding="utf-8")

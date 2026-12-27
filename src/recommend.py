@@ -228,26 +228,80 @@ def compute_scenarios(
         },
     ]
 
-    flip_pct_low = 100.0 * bd_low_margin_4w / (base_orders_4w * day_avg_cbs)
-    flip_pct_high = 100.0 * bd_high_margin_4w / (base_orders_4w * day_avg_cbs)
+    # Exact break-even order loss % under INR 25 fee (using each group's control avg CBS)
+    be_loss = {}
+    for label, cities in [
+        ("Mumbai", ["Mumbai"]),
+        ("Bengaluru", ["Bengaluru"]),
+        ("Bengaluru + Mumbai", ["Bengaluru", "Mumbai"]),
+    ]:
+        sub = night[night["city"].isin(cities)]
+        sub_ctrl = sub[sub["experiment_group"] == "control"]
+        n_s = int(sub["store_id"].nunique())
+        actual_sn = len(sub) / (n_s * n_nights)
+        cbs_25 = float(sub_ctrl["contribution_before_store"].mean())
+        be_sn = store_cost_unit / cbs_25
+        be_loss[label] = {
+            "actual_sn": actual_sn,
+            "cbs_25": cbs_25,
+            "be_sn": be_sn,
+            "max_loss_pct": 100.0 * (1.0 - be_sn / actual_sn),
+        }
+
+    # Same day-shift rate s applied to EVERY closed/lost night order in BOTH Stop (e) and (b)+(d)
+    # Stop:  s * Q_all * day_cbs
+    # (b)+(d): bd_0 + s * (Q_all - Q_keep) * day_cbs
+    # Equal when s * Q_keep * day_cbs == bd_0
+    flip_pct_low = 100.0 * bd_low_margin_4w / (bd_low_orders_4w * day_avg_cbs)
+    flip_pct_high = 100.0 * bd_high_margin_4w / (bd_high_orders_4w * day_avg_cbs)
+
+    # Sensitivity: shifted night orders keep their night-sized basket at day fee/rider/pkg
+    day_avg_fee = float(day["delivery_fee"].mean())
+    day_avg_rider = float(day["rider_cost"].mean())
+    night_at_day_cbs = float(
+        (0.22 * (night["gmv"] - night["discount"]) + day_avg_fee - day_avg_rider - 7.0).mean()
+    )
+    flip_night_basket_low = 100.0 * bd_low_margin_4w / (bd_low_orders_4w * night_at_day_cbs)
+    flip_night_basket_high = 100.0 * bd_high_margin_4w / (bd_high_orders_4w * night_at_day_cbs)
+
+    sben01 = store_df.loc[store_df["store_id"] == "SBEN01"].iloc[0]
 
     meta = {
         "n_nights": n_nights,
         "ctrl_fee": ctrl_fee,
         "ctrl_avg_cbs": ctrl_avg_cbs,
         "free_avg_cbs": free_avg_cbs,
+        "blended_avg_cbs": float(night["contribution_before_store"].mean()),
+        "blended_be": store_cost_unit / float(night["contribution_before_store"].mean()),
+        "day_avg_cbs": day_avg_cbs,
+        "night_at_day_cbs": night_at_day_cbs,
         "retention_8w": retention_8w,
         "retention_wk8": retention_wk8,
         "wk8_ctrl_rate": wk8_ctrl_rate,
         "wk8_free_rate": wk8_free_rate,
+        "base_orders_4w": base_orders_4w,
         "scen_a_mpo": scen_a_mpo,
         "base_margin_4w": base_margin_4w,
+        "b_low_orders_4w": b_low_orders_4w,
+        "b_high_orders_4w": b_high_orders_4w,
         "b_low_margin_4w": b_low_margin_4w,
         "b_high_margin_4w": b_high_margin_4w,
+        "bd_low_orders_4w": bd_low_orders_4w,
+        "bd_high_orders_4w": bd_high_orders_4w,
         "bd_low_margin_4w": bd_low_margin_4w,
         "bd_high_margin_4w": bd_high_margin_4w,
+        "e_high_margin_4w": e_high_margin_4w,
         "flip_pct_low": flip_pct_low,
         "flip_pct_high": flip_pct_high,
+        "flip_night_basket_low": flip_night_basket_low,
+        "flip_night_basket_high": flip_night_basket_high,
+        "be_loss": be_loss,
+        "sben01": {
+            "orders_sn": float(sben01["orders_per_store_night"]),
+            "own_be": float(sben01["breakeven_blended"]),
+            "avg_cbs": float(sben01["avg_cbs_blended"]),
+            "margin_4w": float(sben01["margin_per_4w_inr"]),
+        },
         "weak_cities": weak_cities,
         "breakeven_25": store_cost_unit / ctrl_avg_cbs,
         "store_cost_unit": store_cost_unit,
@@ -279,8 +333,8 @@ def write_recommendation_md(
         "",
         "## 2. Night Store Performance vs Break-Even",
         "",
-        f"- Current blended fee break-even: **~46–50 orders/store-night** (only 1 of 16 stores breaks even).",
-        f"- At **INR {meta['ctrl_fee']:.0f} fee for everyone** (`INR {meta['ctrl_avg_cbs']:.2f}` before store), break-even drops to **{meta['breakeven_25']:.1f} orders/store-night**.",
+        f"- Current blended fee network break-even: **{meta['blended_be']:.2f} orders/store-night** (only `SBEN01` clears **its own** store break-even of **{meta['sben01']['own_be']:.2f}** at **{meta['sben01']['orders_sn']:.2f}** orders/store-night, `INR {meta['sben01']['margin_4w']:+,.0f}/4w`, because its avg contribution before store is `INR {meta['sben01']['avg_cbs']:.2f}`).",
+        f"- At **INR {meta['ctrl_fee']:.0f} fee for everyone** (`INR {meta['ctrl_avg_cbs']:.2f}` before store), network break-even drops to **{meta['breakeven_25']:.2f} orders/store-night**.",
         "",
         df_to_md(store_df),
         "",
@@ -292,15 +346,15 @@ def write_recommendation_md(
         "",
         f"**Do (b)+(d): end the free night delivery waiver (charge INR {meta['ctrl_fee']:.0f} to everyone) and pause night operations at the 8 weakest stores ({', '.join(meta['weak_cities'])}), keeping Bengaluru and Mumbai open.**",
         "",
-        f"- **Why it holds across the demand range:** Even under the conservative 8-week average retention (`{meta['retention_8w']*100:.1f}%` of free-delivery orders kept), **(b)+(d)** flips night delivery from **INR {meta['base_margin_4w']:,.0f} / 4 weeks** to **INR {meta['bd_low_margin_4w']:,.0f} / 4 weeks** (and **INR {meta['bd_high_margin_4w']:,.0f} / 4 weeks** at Week 8 steady-state demand `{meta['retention_wk8']*100:.1f}%`) — **assuming zero daytime spillover**.",
-        f"- **Why (b) alone is not enough:** Charging INR {meta['ctrl_fee']:.0f} to everyone improves the total to **INR {meta['b_low_margin_4w']:,.0f} to {meta['b_high_margin_4w']:,.0f} / 4 weeks**, leaving Gurugram and Hyderabad well below the **{meta['breakeven_25']:.1f}** orders/store-night break-even.",
-        "- **Why (c) shorter hours is riskier:** Unless fixed shift costs actually scale down proportionally with hours (02–04 closed), cutting hours destroys positive contribution before store cost (~INR 203k/4w) without reducing the INR 2,300/night shift bill.",
-        "- **Why not (e) stop entirely?** Stopping guarantees `INR 0` night loss, which beats `(a)`, `(c)` (with rigid costs), and `(b)` at low retention — **but** `(b)+(d)` beats `(e)`'s zero-spillover baseline across the full range.",
+        f"- **Conditional on daytime spillover:** Under zero daytime spillover, **(b)+(d)** flips night delivery from **INR {meta['base_margin_4w']:,.0f} / 4 weeks** to **INR {meta['bd_low_margin_4w']:,.0f} / 4 weeks** (`{meta['retention_8w']*100:.1f}%` retention) or **INR {meta['bd_high_margin_4w']:,.0f} / 4 weeks** (`{meta['retention_wk8']*100:.1f}%` retention). However, **the recommendation depends on the unknown day-shift rate** for closed night orders (see Section 5).",
+        f"- **Why (b) alone is not enough:** Charging INR {meta['ctrl_fee']:.0f} to everyone improves the total to **INR {meta['b_low_margin_4w']:,.0f} to {meta['b_high_margin_4w']:,.0f} / 4 weeks**, leaving Gurugram and Hyderabad well below the **{meta['breakeven_25']:.2f}** orders/store-night break-even.",
+        "- **Why (c) shorter hours is riskier:** Unless fixed shift costs actually scale down proportionally with hours (02–04 closed), cutting hours destroys positive contribution before store cost without reducing the full nightly shift bill.",
+        f"- **Why not (e) stop entirely?** Stopping guarantees `INR 0` night loss at 0% day shift, whereas **(b)+(d)** earns **INR {meta['bd_low_margin_4w']:,.0f} to {meta['bd_high_margin_4w']:,.0f} / 4 weeks** at 0% day shift. If the true day-shift rate exceeds the flip threshold below, **(e) Stop** wins instead.",
         "",
         "## 5. Which Assumption Would Flip This Recommendation?",
         "",
-        f"1. **Daytime spillover on stop (e):** If **more than {meta['flip_pct_low']:.1f}%–{meta['flip_pct_high']:.1f}%** of all night orders would actually shift to daytime (earning ~INR 97/order) when night delivery stops (assuming 0% spillover for (b)+(d)), **(e) Stop** beats **(b)+(d)** on total profit.",
-        f"2. **Demand elasticity beyond the experiment:** If charging INR {meta['ctrl_fee']:.0f} permanently causes >25–30% night order loss in Bengaluru/Mumbai (worse than both Week 8 and the 8-week average), Mumbai and Bengaluru drop below **{meta['breakeven_25']:.1f}** orders/store-night and **(e) Stop** wins.",
+        f"1. **Same day-shift rate `s` applied to every closed/lost night order in both options:** If `s` exceeds **{meta['flip_pct_low']:.2f}%–{meta['flip_pct_high']:.2f}%** (assuming shifted orders earn the average day margin of `INR {meta['day_avg_cbs']:.2f}`/order), **(e) Stop** beats **(b)+(d)**. Shifted night orders may earn **less** than the average day order because night baskets are smaller (at night-sized basket margin with day fee/rider/pkg = `INR {meta['night_at_day_cbs']:.2f}`/order, the flip range is **{meta['flip_night_basket_low']:.2f}%–{meta['flip_night_basket_high']:.2f}%**). Because `s` is unknown, the recommendation depends on this rate.",
+        f"2. **Break-even order loss under INR {meta['ctrl_fee']:.0f} fee:** Charging INR {meta['ctrl_fee']:.0f} stops breaking even if order loss exceeds **{meta['be_loss']['Mumbai']['max_loss_pct']:.2f}%** in **Mumbai** (`{meta['be_loss']['Mumbai']['actual_sn']:.2f}` → `{meta['be_loss']['Mumbai']['be_sn']:.2f}`/sn), **{meta['be_loss']['Bengaluru']['max_loss_pct']:.2f}%** in **Bengaluru** (`{meta['be_loss']['Bengaluru']['actual_sn']:.2f}` → `{meta['be_loss']['Bengaluru']['be_sn']:.2f}`/sn), or **{meta['be_loss']['Bengaluru + Mumbai']['max_loss_pct']:.2f}%** for **Bengaluru + Mumbai combined** (`{meta['be_loss']['Bengaluru + Mumbai']['actual_sn']:.2f}` → `{meta['be_loss']['Bengaluru + Mumbai']['be_sn']:.2f}`/sn).",
         f"3. **True fixed store cost / refund treatment:** If refunds reduce revenue by 100% (sensitivity (b) in M2) or hidden night overhead exceeds INR {meta['store_cost_unit']:,.0f}/store-night, the 8 kept stores need a higher break-even.",
         "",
         "## 6. Measurable 4-Week Review Condition",
@@ -347,6 +401,22 @@ def main() -> None:
     print(
         f"Experiment demand response: 8-wk avg retention = {meta['retention_8w']*100:.2f}%; "
         f"Week 8 (ctrl={meta['wk8_ctrl_rate']:.5f}, free={meta['wk8_free_rate']:.5f}) retention = {meta['retention_wk8']*100:.2f}%."
+    )
+    print(
+        f"\nSBEN01 check: {meta['sben01']['orders_sn']:.2f} ord/sn vs OWN break-even "
+        f"{meta['sben01']['own_be']:.2f} (network blended BE = {meta['blended_be']:.2f})."
+    )
+    print("Break-even order loss % at INR 25 fee:")
+    for lbl, info in meta["be_loss"].items():
+        print(
+            f"  - {lbl}: actual {info['actual_sn']:.2f}/sn -> BE {info['be_sn']:.2f}/sn "
+            f"(max loss = {info['max_loss_pct']:.2f}%)"
+        )
+    print(
+        f"Same day-shift rate flip range (Stop vs (b)+(d)): "
+        f"{meta['flip_pct_low']:.2f}%-{meta['flip_pct_high']:.2f}% (avg day INR {meta['day_avg_cbs']:.2f}/ord) | "
+        f"{meta['flip_night_basket_low']:.2f}%-{meta['flip_night_basket_high']:.2f}% "
+        f"(night-sized basket INR {meta['night_at_day_cbs']:.2f}/ord)."
     )
     write_recommendation_md(scenarios_df, store_df, hour_df, meta)
 
