@@ -112,7 +112,7 @@ with st.card(
     icon=":material/summarize:",
     caption="Since launch, all cities, not affected by filters",
 ):
-    with st.grid(4, gap="small"):
+    with st.grid(2, gap="small"):
         st.metric(
             "Night margin / order (all)",
             fmt_inr(cfo_night_kpis["contrib_margin_per_order"]),
