@@ -11,8 +11,6 @@ This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to 
 - **Recommended decision:** **End free night delivery** (charge INR 25 to everyone), **stop nights in Gurugram and Hyderabad**, **keep Bengaluru**, and **keep Mumbai on a 4-week review**. Estimated 4-week night margin moves from **INR -315,757** to **INR +32,973 to +73,968** (assuming 0% day spillover; depends on the unknown day-shift rate — flip range `3.83%–7.99%` at avg day margin). Review rule: **`37.11` orders/store-night** break-even at INR 25 fee.
 - **Links:** Public repo: https://github.com/abhinavt1325/project-zippto | Live dashboard: https://myzippto-night-owl.streamlit.app/
 
-<div class="page-break"></div>
-
 <div class="cfo-memo-page">
 
 # CFO Memo — Zippto Night Delivery Decision
@@ -52,8 +50,6 @@ This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to 
 - **Action rule:** Keep a store open only if it achieves **`>= 37.11` orders/store-night** *and* non-negative 4-week contribution margin (including empty store-nights). **If Mumbai or Bengaluru falls below `37.11` orders/store-night for 2 consecutive weeks (or turns margin-negative), pause nights at those stores too.** Track guardrails: night refund rate `< 3%` and on-time `>= 75%`.
 
 </div>
-
-<div class="page-break"></div>
 
 ## Data Quality & Cleaning Log (`src/clean.py`)
 
@@ -103,8 +99,6 @@ Last delivered order date: `2026-11-22` (full day, hours `0–23`). Store-night 
 | day | Headline (no refund deduction) | 144,383 | 1,503,782.75 | **97.17** |
 | day | (a) Refunds reduce revenue by 22% | 144,383 | 1,503,782.75 | **94.88** |
 | day | (b) Refunds reduce revenue by 100% | 144,383 | 1,503,782.75 | **86.76** |
-
-<div class="page-break"></div>
 
 ## The 12 Business Questions & SQL Queries (M3)
 
@@ -447,8 +441,6 @@ FROM group_stats g
 ORDER BY g.experiment_group DESC;
 ```
 
-<div class="page-break"></div>
-
 ## Experiment Readout (M4, `src/experiment.py`, `SEED = 42, B = 2,000`)
 
 - **Randomisation & balance:** `free_delivery = 21,098`, `control = 20,902` (`42,000` total); 50/50 chi-square `p = 0.3389`; city chi-square `p = 0.4925`; `|SMD| < 0.05` across all numeric covariates (`pre_orders`: `-0.0021`, `pre_gmv`: `-0.0061`, `pre_aov`: `-0.0158`, `signup_days`: `+0.0255`).
@@ -498,8 +490,6 @@ ORDER BY g.experiment_group DESC;
 | 8 | 2026-11-16 | 0.08423 | 0.08425 | **-0.03%** | [-7.42%, +7.52%] |
 
 Linear trend: **`-4.258 pp/week`** (`SE = 0.830`, `R² = 0.814`, **`p = 0.0022`**). Key distinction: the experiment tests **waiving the INR 25 fee**, not whether night delivery as a whole makes money.
-
-<div class="page-break"></div>
 
 ## Decision Scenarios (`src/recommend.py`)
 
@@ -572,8 +562,6 @@ Review **4 weeks after switching to INR 25 fee in Bengaluru & Mumbai** (pausing 
 - **Pause / close** any store averaging **`< 37.1` orders/store-night** for 2 consecutive weeks (especially Mumbai stores sitting near break-even).
 - **Track guardrail metrics:** refund rate (keep `< 3%` at night), on-time `%` (keep `>= 75%`), and day orders per active customer (watch for spillover if re-evaluating `(e)`).
 - **Re-pilot Gurugram/Hyderabad** only if demand density or a lower-cost dark-store model brings expected volume above break-even.
-
-<div class="page-break"></div>
 
 ## Bonus Analysis 1: Night vs Non-Night Day Orders (`src/night_day_association.py`)
 
@@ -655,6 +643,47 @@ Matched **8,966 of 8,968** night users (**99.98%**) 1-to-1 without replacement t
 
 ### 3. Daily 4-Week Forecast Table
 
+*Full 28-row daily forecast table moved to **Appendix A** at the end of this report.*
+
+### 4. Limitations
+
+- Only 8 weeks of data exist — no holiday/seasonality history.
+- If Zippto ends the free night delivery waiver (Scenario (b)+(d)), forecasted volume should be adjusted downward using the experiment demand response range (`87.1%–100.0%` retention).
+
+## Assumptions Summary (`docs/assumptions.md`)
+
+Every assumption made during the project is recorded here.
+
+*Full assumptions table moved to **Appendix B** at the end of this report.*
+
+## AI Judgment
+
+**Where AI helped:** AI drafted the pipeline scripts (`src/clean.py`, `src/economics.py`, `src/questions.py`, `src/experiment.py`, `src/recommend.py`, `src/build_report.py`), DuckDB SQL (`sql/margin.sql`, `sql/q01.sql`–`q12.sql`), automated tests (`tests/`), and the Streamlit dashboard (`app/streamlit_app.py`).
+
+**How each result was verified (who ran each check):**
+- **Cleaning (M1):** Read-only raw profiling first (**AI**); exact row reconciliation `340,249 = 316,981 + 10,005 + 8,661 + 3,702 + 900` (**automated test**); refund totals matched `INR 3,374,553.45` (`diff = 0.00000001`, **automated test**); `17/17` pytest checks passed (**automated test**); **AI** temporarily removed `tz_convert("Asia/Kolkata")`, confirmed 3 tests failed, restored `src/clean.py` (`git diff` empty), and re-ran `pytest` (`17 passed`).
+- **Unit economics (M2):** Store-night grid `896 = 16 × 56` and total store cost `INR 2,060,800.00` (**automated assertion / AI**); independent Bengaluru night margin query matched `-1.769188` to 6 decimals (**AI**); **AI** recomputed 3 delivered night orders since launch step by step (`O0165436`: `-0.9646`, `O0165437`: `36.4552`, `O0165438`: `0.5460` — all matched `data/clean/order_economics.parquet` with `diff = 0`).
+- **12 Questions (M3):** Independent `pandas` checks matched DuckDB SQL for Q3, Q4, Q8, and Q12, Q2 city net GMV summed to `INR 95,121,024.41`, and Q10 (`3,702`) / Q11 (`102,224`) matched raw counts (**automated script / AI**).
+- **Experiment & Bonus (M4/Bonus):** Two consecutive `src/experiment.py` runs (`SEED = 42`) produced byte-identical output (**AI**); treatment check confirmed only night fee differed (`INR 0` vs `INR 25`, **automated assertion**); waived-fee decomposition matched `-12.4774` exactly (**automated assertion**); CUPED shift (`-7.4650 → -6.2603`) matched random `pre_cbs` diff `-2.1710 × -0.5549 = +1.2047` (**AI**); forecast time split verified `2026-11-08 < 2026-11-09` (**automated assertion / AI**).
+- **Dashboard & Report (M5/M6):** 6 headless `AppTest` checks verified Q1, since-launch night KPIs, empty pre-launch night handling, and synthetic empty store-nights (**automated test**). `docs/cfo_memo.pdf` page count checked programmatically (`1 page`, **automated check**); rendered PDF pages visually inspected (**AI**). Live Streamlit dashboard deployed and link provided (**me**).
+
+**Real mistakes AI made and how they were caught:**
+1. **Hard-coded rough estimates instead of computing them (`src/recommend.py`):** While drafting the flip-assumption note, AI initially wrote `~10–15%` daytime spillover and later `>25–30%` order loss instead of computing exact thresholds. Checking the math replaced both with live formulas: same-rate day-shift flip **`3.83%–7.99%`** (at avg day margin) / **`4.94%–10.31%`** (at night-sized basket margin), and break-even order losses of **`7.29%`** (Mumbai), **`17.25%`** (Bengaluru), and **`12.55%`** (combined).
+2. **Comparing `SBEN01` against the wrong break-even (`docs/cfo_memo.md`):** An earlier memo line said `SBEN01` cleared the network break-even `47.22` at `46.21` orders/store-night. Re-checking showed `SBEN01` clears **its own** store break-even (`45.99`), not the network's `47.22`.
+3. **Misleading `% lift` sign on negative numbers (`src/experiment.py`):** Applying `(free / control - 1) × 100` to `night_margin_per_user_WITH_alloc_store_INR` printed **`+354.64%`** because *both* numbers were negative (`-24.58` vs `-5.41`). Reading the row alongside `diff = -19.17` caught that it meant **~355% more negative**, not a positive lift.
+4. **Minor implementation/formatting bugs caught by execution and visual review:** Deprecated `dt.dayofweek` in `src/clean.py` (fixed to `dt.day_of_week`), `AppTest.from_file` relative path bug in `tests/test_app.py`, and PDF layout issues (stray backslash escapes, orphaned heading, wrapped dates) caught visually and fixed.
+
+Full step-by-step log: `docs/ai_log.md`.
+
+## Links
+
+- **GitHub Repository:** [https://github.com/abhinavt1325/project-zippto](https://github.com/abhinavt1325/project-zippto)
+- **Live Streamlit Dashboard:** [https://myzippto-night-owl.streamlit.app/](https://myzippto-night-owl.streamlit.app/)
+
+## Appendix
+
+### Appendix A — Daily 4-Week Night Demand Forecast (28 Days)
+
 | dt | weekday_name | pred | lo80 | hi80 | lo95 | hi95 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-23 | Monday | 483.60 | 447.40 | 519.80 | 427.60 | 539.60 |
@@ -686,16 +715,7 @@ Matched **8,966 of 8,968** night users (**99.98%**) 1-to-1 without replacement t
 | 2026-12-19 | Saturday | 465.50 | 427.50 | 503.50 | 406.70 | 524.30 |
 | 2026-12-20 | Sunday | 470.80 | 432.80 | 508.80 | 412.00 | 529.60 |
 
-### 4. Limitations
-
-- Only 8 weeks of data exist — no holiday/seasonality history.
-- If Zippto ends the free night delivery waiver (Scenario (b)+(d)), forecasted volume should be adjusted downward using the experiment demand response range (`87.1%–100.0%` retention).
-
-<div class="page-break"></div>
-
-## Assumptions (`docs/assumptions.md`)
-
-Every assumption made during the project is recorded here.
+### Appendix B — Complete Project Assumptions (`docs/assumptions.md`)
 
 | Date | Step | Assumption | Notes |
 | --- | --- | --- | --- |
@@ -724,29 +744,3 @@ Every assumption made during the project is recorded here.
 | 2026-12-26 | Step 9 (Recommendation) | Scenario (b) uses two demand-response points from the experiment: 8-week average (`control/free` rate) as low end, and Week 8 steady-state (capped at 100% retention) as high end. | Accounts for the statistically significant novelty decay (-4.26 pp/week, p=0.0022). |
 | 2026-12-26 | Step 9 (Recommendation) | Lost/closed night orders never assume 100% daytime spillover; ranges show 0%–25% (stop/shorter hours) and 0%–20% (store closures), and (b)+(d) conservatively assumes 0% spillover. | Prevents overstating upside from unobserved customer substitution. |
 | 2026-12-26 | Bonus (Forecast) | Time-ordered holdout splits 56 days into 42 train (weeks 1–6) and 14 holdout (weeks 7–8); seasonal naive PI uses 1-week-diff residual std scaled by `sqrt(week_ahead)`. | Zero future leakage; note only 8 weeks of night history exist. |
-
-<div class="page-break"></div>
-
-## AI Judgment
-
-**Where AI helped:** AI drafted the pipeline scripts (`src/clean.py`, `src/economics.py`, `src/questions.py`, `src/experiment.py`, `src/recommend.py`, `src/build_report.py`), DuckDB SQL (`sql/margin.sql`, `sql/q01.sql`–`q12.sql`), automated tests (`tests/`), and the Streamlit dashboard (`app/streamlit_app.py`).
-
-**How each result was verified (who ran each check):**
-- **Cleaning (M1):** Read-only raw profiling first (**AI**); exact row reconciliation `340,249 = 316,981 + 10,005 + 8,661 + 3,702 + 900` (**automated test**); refund totals matched `INR 3,374,553.45` (`diff = 0.00000001`, **automated test**); `17/17` pytest checks passed (**automated test**); **AI** temporarily removed `tz_convert("Asia/Kolkata")`, confirmed 3 tests failed, restored `src/clean.py` (`git diff` empty), and re-ran `pytest` (`17 passed`).
-- **Unit economics (M2):** Store-night grid `896 = 16 × 56` and total store cost `INR 2,060,800.00` (**automated assertion / AI**); independent Bengaluru night margin query matched `-1.769188` to 6 decimals (**AI**); **AI** recomputed 3 delivered night orders since launch step by step (`O0165436`: `-0.9646`, `O0165437`: `36.4552`, `O0165438`: `0.5460` — all matched `data/clean/order_economics.parquet` with `diff = 0`).
-- **12 Questions (M3):** Independent `pandas` checks matched DuckDB SQL for Q3, Q4, Q8, and Q12, Q2 city net GMV summed to `INR 95,121,024.41`, and Q10 (`3,702`) / Q11 (`102,224`) matched raw counts (**automated script / AI**).
-- **Experiment & Bonus (M4/Bonus):** Two consecutive `src/experiment.py` runs (`SEED = 42`) produced byte-identical output (**AI**); treatment check confirmed only night fee differed (`INR 0` vs `INR 25`, **automated assertion**); waived-fee decomposition matched `-12.4774` exactly (**automated assertion**); CUPED shift (`-7.4650 → -6.2603`) matched random `pre_cbs` diff `-2.1710 × -0.5549 = +1.2047` (**AI**); forecast time split verified `2026-11-08 < 2026-11-09` (**automated assertion / AI**).
-- **Dashboard & Report (M5/M6):** 6 headless `AppTest` checks verified Q1, since-launch night KPIs, empty pre-launch night handling, and synthetic empty store-nights (**automated test**). `docs/cfo_memo.pdf` page count checked programmatically (`1 page`, **automated check**); rendered PDF pages visually inspected (**AI**). Live Streamlit dashboard deployed and link provided (**me**).
-
-**Real mistakes AI made and how they were caught:**
-1. **Hard-coded rough estimates instead of computing them (`src/recommend.py`):** While drafting the flip-assumption note, AI initially wrote `~10–15%` daytime spillover and later `>25–30%` order loss instead of computing exact thresholds. Checking the math replaced both with live formulas: same-rate day-shift flip **`3.83%–7.99%`** (at avg day margin) / **`4.94%–10.31%`** (at night-sized basket margin), and break-even order losses of **`7.29%`** (Mumbai), **`17.25%`** (Bengaluru), and **`12.55%`** (combined).
-2. **Comparing `SBEN01` against the wrong break-even (`docs/cfo_memo.md`):** An earlier memo line said `SBEN01` cleared the network break-even `47.22` at `46.21` orders/store-night. Re-checking showed `SBEN01` clears **its own** store break-even (`45.99`), not the network's `47.22`.
-3. **Misleading `% lift` sign on negative numbers (`src/experiment.py`):** Applying `(free / control - 1) × 100` to `night_margin_per_user_WITH_alloc_store_INR` printed **`+354.64%`** because *both* numbers were negative (`-24.58` vs `-5.41`). Reading the row alongside `diff = -19.17` caught that it meant **~355% more negative**, not a positive lift.
-4. **Minor implementation/formatting bugs caught by execution and visual review:** Deprecated `dt.dayofweek` in `src/clean.py` (fixed to `dt.day_of_week`), `AppTest.from_file` relative path bug in `tests/test_app.py`, and PDF layout issues (stray backslash escapes, orphaned heading, wrapped dates) caught visually and fixed.
-
-Full step-by-step log: `docs/ai_log.md`.
-
-## Links
-
-- **GitHub Repository:** [https://github.com/abhinavt1325/project-zippto](https://github.com/abhinavt1325/project-zippto)
-- **Live Streamlit Dashboard:** [https://myzippto-night-owl.streamlit.app/](https://myzippto-night-owl.streamlit.app/)

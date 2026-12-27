@@ -230,13 +230,39 @@ def build_cfo_memo_md(s: dict) -> str:
     )
 
 
+def split_forecast_appendix(forecast_md: str) -> tuple[str, str]:
+    """Move the 28-row daily forecast table to Appendix A, keeping a short pointer in place."""
+    m = re.search(r"(^##\s+3\.\s+Daily 4-Week Forecast Table.*?)(?=^##\s+4\.|\Z)", forecast_md, flags=re.S | re.M)
+    if not m:
+        return forecast_md, ""
+    daily_section = m.group(1).strip()
+    daily_table = "\n".join(line for line in daily_section.splitlines() if not line.startswith("## ")).strip()
+    main_part = (
+        forecast_md[: m.start()]
+        + "## 3. Daily 4-Week Forecast Table\n\n*Full 28-row daily forecast table moved to **Appendix A** at the end of this report.*\n\n"
+        + forecast_md[m.end() :]
+    )
+    return main_part.strip(), daily_table
+
+
+def split_assumptions_appendix(assumptions_md: str) -> tuple[str, str]:
+    """Extract the assumptions table for Appendix B."""
+    lines = assumptions_md.splitlines()
+    table_lines = [ln for ln in lines if ln.strip().startswith("|")]
+    intro_lines = [ln for ln in lines if not ln.strip().startswith("|")]
+    return "\n".join(intro_lines).strip(), "\n".join(table_lines).strip()
+
+
 def build_report_md(s: dict, cfo_memo: str) -> str:
     m = s["meta"]
     answers = strip_first_heading((DOCS_DIR / "answers.md").read_text(encoding="utf-8"))
     rec = strip_first_heading((DOCS_DIR / "recommendation.md").read_text(encoding="utf-8"))
     assoc = strip_first_heading((DOCS_DIR / "night_day_association.md").read_text(encoding="utf-8"))
-    forecast = strip_first_heading((DOCS_DIR / "forecast.md").read_text(encoding="utf-8"))
-    assumptions = strip_first_heading((DOCS_DIR / "assumptions.md").read_text(encoding="utf-8"))
+    forecast_raw = strip_first_heading((DOCS_DIR / "forecast.md").read_text(encoding="utf-8"))
+    assumptions_raw = strip_first_heading((DOCS_DIR / "assumptions.md").read_text(encoding="utf-8"))
+
+    forecast, forecast_daily_table = split_forecast_appendix(forecast_raw)
+    assumptions_intro, assumptions_table = split_assumptions_appendix(assumptions_raw)
 
     def shift_headings(text: str, add: int = 1) -> str:
         out = []
@@ -263,15 +289,11 @@ def build_report_md(s: dict, cfo_memo: str) -> str:
         f"- **Recommended decision:** **End free night delivery** (charge INR {m['ctrl_fee']:.0f} to everyone), **stop nights in Gurugram and Hyderabad**, **keep Bengaluru**, and **keep Mumbai on a 4-week review**. Estimated 4-week night margin moves from **INR {m['base_margin_4w']:,.0f}** to **INR +{m['bd_low_margin_4w']:,.0f} to +{m['bd_high_margin_4w']:,.0f}** (assuming 0% day spillover; depends on the unknown day-shift rate — flip range `{m['flip_pct_low']:.2f}%–{m['flip_pct_high']:.2f}%` at avg day margin). Review rule: **`{m['breakeven_25']:.2f}` orders/store-night** break-even at INR {m['ctrl_fee']:.0f} fee.",
         "- **Links:** Public repo: " + REPO_URL + " | Live dashboard: " + DASHBOARD_URL,
         "",
-        '<div class="page-break"></div>',
-        "",
         '<div class="cfo-memo-page">',
         "",
         cfo_memo,
         "",
         "</div>",
-        "",
-        '<div class="page-break"></div>',
         "",
         "## Data Quality & Cleaning Log (`src/clean.py`)",
         "",
@@ -322,13 +344,9 @@ def build_report_md(s: dict, cfo_memo: str) -> str:
         "| day | (a) Refunds reduce revenue by 22% | 144,383 | 1,503,782.75 | **94.88** |",
         "| day | (b) Refunds reduce revenue by 100% | 144,383 | 1,503,782.75 | **86.76** |",
         "",
-        '<div class="page-break"></div>',
-        "",
         "## The 12 Business Questions & SQL Queries (M3)",
         "",
         shift_headings(answers, 1),
-        "",
-        '<div class="page-break"></div>',
         "",
         "## Experiment Readout (M4, `src/experiment.py`, `SEED = 42, B = 2,000`)",
         "",
@@ -380,13 +398,9 @@ def build_report_md(s: dict, cfo_memo: str) -> str:
         "",
         "Linear trend: **`-4.258 pp/week`** (`SE = 0.830`, `R² = 0.814`, **`p = 0.0022`**). Key distinction: the experiment tests **waiving the INR 25 fee**, not whether night delivery as a whole makes money.",
         "",
-        '<div class="page-break"></div>',
-        "",
         "## Decision Scenarios (`src/recommend.py`)",
         "",
         shift_headings(rec, 1),
-        "",
-        '<div class="page-break"></div>',
         "",
         "## Bonus Analysis 1: Night vs Non-Night Day Orders (`src/night_day_association.py`)",
         "",
@@ -396,13 +410,11 @@ def build_report_md(s: dict, cfo_memo: str) -> str:
         "",
         shift_headings(forecast, 1),
         "",
-        '<div class="page-break"></div>',
+        "## Assumptions Summary (`docs/assumptions.md`)",
         "",
-        "## Assumptions (`docs/assumptions.md`)",
+        assumptions_intro,
         "",
-        shift_headings(assumptions, 1),
-        "",
-        '<div class="page-break"></div>',
+        "*Full assumptions table moved to **Appendix B** at the end of this report.*",
         "",
         "## AI Judgment",
         "",
@@ -428,22 +440,42 @@ def build_report_md(s: dict, cfo_memo: str) -> str:
         f"- **GitHub Repository:** [{REPO_URL}]({REPO_URL})",
         f"- **Live Streamlit Dashboard:** [{DASHBOARD_URL}]({DASHBOARD_URL})",
         "",
+        "## Appendix",
+        "",
+        "### Appendix A — Daily 4-Week Night Demand Forecast (28 Days)",
+        "",
+        forecast_daily_table,
+        "",
+        "### Appendix B — Complete Project Assumptions (`docs/assumptions.md`)",
+        "",
+        assumptions_table,
+        "",
     ]
     return "\n".join(parts)
 
 
-def inline_md(text: str) -> str:
+def soft_wrap_underscores(html_text: str) -> str:
+    """Allow line breaks after underscores inside table headers/cells without changing text."""
+    return html_text.replace("_", "_<wbr>")
+
+
+def inline_md(text: str, allow_underscore_wrap: bool = False) -> str:
     out = html.escape(text)
     codes: list[str] = []
 
     def save_code(m):
-        codes.append(f"<code>{m.group(1)}</code>")
+        inner = soft_wrap_underscores(m.group(1)) if allow_underscore_wrap else m.group(1)
+        codes.append(f"<code>{inner}</code>")
         return f"\x00CODE{len(codes)-1}\x00"
 
     out = re.sub(r"`([^`]+)`", save_code, out)
     out = re.sub(r"\[([^\]]+)\]\((https?://[^)]+)\)", r'<a href="\2">\1</a>', out)
     out = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", out)
     out = re.sub(r"(?<!\*)\*([^*]+)\*(?!\*)", r"<em>\1</em>", out)
+    if allow_underscore_wrap:
+        # Insert <wbr> after underscores outside HTML tags
+        parts = re.split(r"(<[^>]+>)", out)
+        out = "".join(p if p.startswith("<") else soft_wrap_underscores(p) for p in parts)
     for i, c in enumerate(codes):
         out = out.replace(f"\x00CODE{i}\x00", c)
     return out
@@ -487,18 +519,27 @@ def md_to_html(md_text: str) -> str:
         if stripped.startswith("|") and i + 1 < len(lines) and re.match(r"^\|[\s:\-|]+\|$", lines[i + 1].strip()):
             header_cells = [c.strip() for c in stripped.strip("|").split("|")]
             aligns = ["right" if sep.strip().endswith(":") else "left" for sep in lines[i + 1].strip().strip("|").split("|")]
-            tbl = ["<table><thead><tr>"]
-            for j, h in enumerate(header_cells):
-                tbl.append(f'<th style="text-align:{aligns[j] if j < len(aligns) else "left"}">{inline_md(h)}</th>')
-            tbl.append("</tr></thead><tbody>")
+            body_rows: list[list[str]] = []
             i += 2
             while i < len(lines) and lines[i].strip().startswith("|"):
-                cells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                body_rows.append([c.strip() for c in lines[i].strip().strip("|").split("|")])
+                i += 1
+            cls = "short-table" if len(body_rows) <= 12 else "long-table"
+            tbl = [f'<table class="{cls}"><thead><tr>']
+            for j, h in enumerate(header_cells):
+                tbl.append(
+                    f'<th style="text-align:{aligns[j] if j < len(aligns) else "left"}">'
+                    f'{inline_md(h, allow_underscore_wrap=True)}</th>'
+                )
+            tbl.append("</tr></thead><tbody>")
+            for cells in body_rows:
                 tbl.append("<tr>")
                 for j, c in enumerate(cells):
-                    tbl.append(f'<td style="text-align:{aligns[j] if j < len(aligns) else "left"}">{inline_md(c)}</td>')
+                    tbl.append(
+                        f'<td style="text-align:{aligns[j] if j < len(aligns) else "left"}">'
+                        f'{inline_md(c, allow_underscore_wrap=True)}</td>'
+                    )
                 tbl.append("</tr>")
-                i += 1
             tbl.append("</tbody></table>")
             out.append("".join(tbl))
             continue
@@ -542,77 +583,105 @@ def md_to_html(md_text: str) -> str:
     return "\n".join(out)
 
 
-def wrap_html(body: str, title: str, compact: bool = False) -> str:
-    font_size = "8.35pt" if compact else "8.6pt"
-    margin = "9.5mm 10.5mm" if compact else "11mm 11mm"
+def wrap_html(body: str, title: str, memo_mode: bool = False, memo_body_pt: float = 9.0) -> str:
+    if memo_mode:
+        page_css = "@page { size: A4; margin: 8.5mm 10mm; }"
+        body_pt = memo_body_pt
+        table_pt = max(8.0, round(memo_body_pt - 0.8, 2))
+        code_pt = max(7.8, round(memo_body_pt - 1.0, 2))
+    else:
+        page_css = "@page { size: A4; margin: 13mm 12mm; }\n  @page memo { size: A4; margin: 8.5mm 10mm; }"
+        body_pt = 11.0
+        table_pt = 9.0
+        code_pt = 8.5
+    memo_table_pt = max(8.0, round(memo_body_pt - 0.8, 2))
+    memo_code_pt = max(7.8, round(memo_body_pt - 1.0, 2))
     return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <title>{html.escape(title)}</title>
 <style>
-  @page {{ size: A4; margin: {margin}; }}
+  {page_css}
   body {{
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
-    font-size: {font_size};
-    line-height: 1.33;
+    font-size: {body_pt}pt;
+    line-height: 1.38;
     color: #1f2937;
     margin: 0;
   }}
-  h1 {{ font-size: 14.2pt; margin: 0 0 4pt 0; color: #0f172a; border-bottom: 1.5pt solid #0f172a; padding-bottom: 3pt; }}
-  h2 {{ font-size: 10.2pt; margin: 7.5pt 0 2.5pt 0; color: #0f172a; border-bottom: 0.6pt solid #cbd5e1; padding-bottom: 1.5pt; page-break-after: avoid; break-after: avoid; }}
-  h3 {{ font-size: 9.2pt; margin: 6pt 0 2pt 0; color: #1e293b; page-break-after: avoid; break-after: avoid; }}
-  h4 {{ font-size: 8.6pt; margin: 5pt 0 2pt 0; color: #334155; page-break-after: avoid; break-after: avoid; }}
-  p {{ margin: 2.5pt 0 3.5pt 0; }}
-  ul, ol {{ margin: 2pt 0 3.5pt 0; padding-left: 15pt; }}
-  li {{ margin-bottom: 2pt; }}
+  h1 {{ font-size: 17pt; margin: 0 0 6pt 0; color: #0f172a; border-bottom: 1.6pt solid #0f172a; padding-bottom: 3pt; break-after: avoid; page-break-after: avoid; }}
+  h2 {{ font-size: 13.5pt; margin: 13pt 0 5pt 0; color: #0f172a; border-bottom: 0.8pt solid #cbd5e1; padding-bottom: 2pt; break-after: avoid; page-break-after: avoid; }}
+  h3 {{ font-size: 11.5pt; margin: 9pt 0 3.5pt 0; color: #1e293b; break-after: avoid; page-break-after: avoid; }}
+  h4 {{ font-size: 11pt; margin: 7pt 0 2.5pt 0; color: #334155; break-after: avoid; page-break-after: avoid; }}
+  p {{ margin: 3.5pt 0 5pt 0; orphans: 3; widows: 3; }}
+  ul, ol {{ margin: 3pt 0 5pt 0; padding-left: 17pt; }}
+  li {{ margin-bottom: 2.8pt; }}
   blockquote {{
-    margin: 4pt 0;
-    padding: 4pt 8pt;
+    margin: 5pt 0 7pt 0;
+    padding: 5pt 9pt;
     border-left: 3pt solid #475569;
     background: #f1f5f9;
-    font-size: 8.2pt;
+    font-size: 10pt;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }}
   table {{
     width: 100%;
     border-collapse: collapse;
-    margin: 4pt 0 5pt 0;
-    font-size: 7.35pt;
+    margin: 5pt 0 8pt 0;
+    font-size: {table_pt}pt;
+    line-height: 1.28;
     table-layout: auto;
-    page-break-inside: avoid;
   }}
+  thead {{ display: table-header-group; }}
+  tr {{ break-inside: avoid; page-break-inside: avoid; }}
+  table.short-table {{ break-inside: avoid; page-break-inside: avoid; }}
   th, td {{
     border: 0.5pt solid #cbd5e1;
-    padding: 2.4pt 3.8pt;
+    padding: 2.5pt 3.2pt;
     vertical-align: top;
-    word-wrap: break-word;
+    overflow-wrap: break-word;
+    word-break: normal;
   }}
-  td:first-child {{ white-space: nowrap; }}
   th {{ background: #e2e8f0; color: #0f172a; font-weight: 600; }}
   tr:nth-child(even) td {{ background: #f8fafc; }}
   code {{
     font-family: Consolas, "Courier New", monospace;
-    font-size: 7.2pt;
+    font-size: {code_pt}pt;
     background: #f1f5f9;
-    padding: 0.4pt 1.8pt;
+    padding: 0.4pt 1.6pt;
     border-radius: 2pt;
+    overflow-wrap: break-word;
   }}
   pre {{
     background: #f8fafc;
     border: 0.6pt solid #cbd5e1;
-    padding: 4pt 6pt;
-    margin: 3pt 0 6pt 0;
+    padding: 5pt 7pt;
+    margin: 4pt 0 8pt 0;
     white-space: pre-wrap;
     word-break: break-word;
+    overflow-wrap: anywhere;
+    break-inside: avoid;
     page-break-inside: avoid;
   }}
-  pre code {{ background: none; padding: 0; font-size: 6.9pt; line-height: 1.28; }}
-  a {{ color: #1d4ed8; text-decoration: none; }}
-  .page-break {{ page-break-before: always; }}
-  .cfo-memo-page h1 {{ font-size: 13pt; }}
-  .cfo-memo-page h2 {{ font-size: 9.4pt; margin: 6pt 0 2pt 0; }}
-  .cfo-memo-page p, .cfo-memo-page li {{ font-size: 7.95pt; line-height: 1.28; }}
-  .cfo-memo-page table {{ font-size: 7.2pt; }}
+  pre code {{ background: none; padding: 0; font-size: {code_pt}pt; line-height: 1.3; }}
+  a {{ color: #1d4ed8; text-decoration: none; overflow-wrap: anywhere; }}
+  .cfo-memo-page {{
+    page: memo;
+    break-before: page;
+    break-after: page;
+    page-break-before: always;
+    page-break-after: always;
+  }}
+  .cfo-memo-page h1, .memo-solo h1 {{ font-size: 14pt; margin: 0 0 3.5pt 0; }}
+  .cfo-memo-page h2, .memo-solo h2 {{ font-size: 10.4pt; margin: 6.5pt 0 2.5pt 0; padding-bottom: 1.5pt; }}
+  .cfo-memo-page p, .cfo-memo-page li, .memo-solo p, .memo-solo li {{ font-size: {memo_body_pt}pt; line-height: 1.27; margin: 2pt 0 2.5pt 0; }}
+  .cfo-memo-page ul, .cfo-memo-page ol, .memo-solo ul, .memo-solo ol {{ margin: 1.5pt 0 2.5pt 0; padding-left: 14pt; }}
+  .cfo-memo-page li, .memo-solo li {{ margin-bottom: 1.8pt; }}
+  .cfo-memo-page table, .memo-solo table {{ font-size: {memo_table_pt}pt; line-height: 1.22; margin: 3pt 0 4pt 0; }}
+  .cfo-memo-page th, .cfo-memo-page td, .memo-solo th, .memo-solo td {{ padding: 2.2pt 3.5pt; }}
+  .cfo-memo-page code, .memo-solo code {{ font-size: {memo_code_pt}pt; padding: 0.3pt 1.4pt; }}
 </style>
 </head>
 <body>
@@ -648,22 +717,39 @@ def main() -> None:
     browser = find_browser()
     print(f"Using browser for PDF export: {browser}")
 
+    # Find the largest memo body font size <= 10.0 pt that fits cleanly on 1 exact A4 page
     memo_html = Path("scratch_cfo_memo.html")
     memo_pdf = DOCS_DIR / "cfo_memo.pdf"
-    memo_html.write_text(wrap_html(md_to_html(cfo_memo), "Zippto CFO Memo", compact=True), encoding="utf-8")
-    memo_pages = export_pdf(browser, memo_html, memo_pdf)
+    chosen_memo_pt = 8.0
+    memo_pages = 2
+    for candidate in (10.0, 9.75, 9.5, 9.25, 9.0, 8.75, 8.5, 8.25, 8.0):
+        wrapped = wrap_html(
+            f'<div class="memo-solo">{md_to_html(cfo_memo)}</div>',
+            "Zippto CFO Memo",
+            memo_mode=True,
+            memo_body_pt=candidate,
+        )
+        memo_html.write_text(wrapped, encoding="utf-8")
+        memo_pages = export_pdf(browser, memo_html, memo_pdf)
+        print(f"  Memo fit test: body={candidate:.2f}pt -> {memo_pages} page(s)")
+        if memo_pages == 1:
+            chosen_memo_pt = candidate
+            break
     memo_html.unlink(missing_ok=True)
-    print(f"Exported {memo_pdf} ({memo_pages} page(s), {memo_pdf.stat().st_size / 1024:.1f} KB)")
+    print(f"Exported {memo_pdf} ({memo_pages} page(s), body={chosen_memo_pt:.2f}pt, {memo_pdf.stat().st_size / 1024:.1f} KB)")
 
     report_html = Path("scratch_report.html")
     report_pdf = DOCS_DIR / "report.pdf"
-    report_html.write_text(wrap_html(md_to_html(report_md), "Zippto Night Owl Report", compact=False), encoding="utf-8")
+    report_html.write_text(
+        wrap_html(md_to_html(report_md), "Zippto Night Owl Report", memo_mode=False, memo_body_pt=chosen_memo_pt),
+        encoding="utf-8",
+    )
     report_pages = export_pdf(browser, report_html, report_pdf)
     report_html.unlink(missing_ok=True)
-    print(f"Exported {report_pdf} ({report_pages} page(s), {report_pdf.stat().st_size / 1024:.1f} KB)")
+    print(f"Exported {report_pdf} ({report_pages} page(s), body=11.0pt, tables=9.0pt, code=8.5pt, {report_pdf.stat().st_size / 1024:.1f} KB)")
 
     assert memo_pages == 1, f"CFO memo MUST be exactly 1 page, got {memo_pages}!"
-    print("CHECK PASSED: docs/cfo_memo.pdf is EXACTLY 1 page.")
+    print(f"CHECK PASSED: docs/cfo_memo.pdf is EXACTLY 1 page at {chosen_memo_pt:.2f}pt body text.")
 
 
 if __name__ == "__main__":
