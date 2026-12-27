@@ -42,6 +42,7 @@ def load_customer_panel() -> pd.DataFrame:
                 COALESCE(a.post_night, 0) AS post_night
             FROM read_csv_auto('{(RAW_DIR / 'customers.csv').as_posix()}') c
             LEFT JOIN agg a ON c.customer_id = a.customer_id
+            ORDER BY c.customer_id
             """
         ).fetchdf()
     finally:

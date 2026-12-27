@@ -88,6 +88,60 @@ st.caption(
 
 orders_raw, empty_raw = load_clean_data()
 
+# Live-computed CFO summary (since launch, all cities, unaffected by sidebar filters)
+cfo_night = orders_raw[orders_raw["since_launch"] & orders_raw["is_night"]]
+cfo_day = orders_raw[orders_raw["since_launch"] & ~orders_raw["is_night"]]
+cfo_night_kpis = compute_kpis(cfo_night, empty_raw, include_empty_store_cost=True)
+cfo_day_kpis = compute_kpis(cfo_day, empty_raw.iloc[0:0], include_empty_store_cost=False)
+cfo_n_nights = int(cfo_night["order_date"].nunique())
+cfo_n_stores = int(cfo_night["store_id"].nunique())
+cfo_night_margin_4w = (
+    float(cfo_night["contribution_before_store"].sum()) - cfo_night_kpis["total_store_cost"]
+) * (28.0 / cfo_n_nights)
+cfo_store_cost_unit = cfo_night_kpis["total_store_cost"] / (cfo_n_stores * cfo_n_nights)
+cfo_ctrl_cbs = float(
+    cfo_night.loc[cfo_night["experiment_group"] == "control", "contribution_before_store"].mean()
+)
+cfo_ctrl_fee = float(
+    cfo_night.loc[cfo_night["experiment_group"] == "control", "delivery_fee"].median()
+)
+cfo_be_25 = cfo_store_cost_unit / cfo_ctrl_cbs
+
+with st.card(
+    "CFO summary",
+    icon=":material/summarize:",
+    caption="Since launch, all cities, not affected by filters",
+):
+    with st.grid(4, gap="small"):
+        st.metric(
+            "Night margin / order (all)",
+            fmt_inr(cfo_night_kpis["contrib_margin_per_order"]),
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Day margin / order (all)",
+            fmt_inr(cfo_day_kpis["contrib_margin_per_order"]),
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            "Night margin / 4 weeks (all)",
+            fmt_inr(cfo_night_margin_4w, decimals=0),
+            border=True,
+            height="stretch",
+        )
+        st.metric(
+            f"Break-even at INR {cfo_ctrl_fee:.0f} fee",
+            f"{cfo_be_25:.2f} ord / store-night",
+            border=True,
+            height="stretch",
+        )
+    st.markdown(
+        f"**One-line decision:** End free night delivery (charge INR {cfo_ctrl_fee:.0f}), "
+        "keep **Bengaluru**, stop **Gurugram** and **Hyderabad**, and keep **Mumbai** on a 4-week review."
+    )
+
 all_cities = sorted(orders_raw["city"].unique().tolist())
 all_weeks = sorted(orders_raw["week_label"].unique().tolist())
 post_weeks = sorted(orders_raw.loc[orders_raw["since_launch"], "week_label"].unique().tolist())

@@ -22,10 +22,10 @@ Matched **8,966 of 8,968** night users (**99.98%**) 1-to-1 without replacement t
 | sample | metric | night_users_mean | non_night_mean | diff | ci_95_low | ci_95_high | p_value |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | matched_1to1 | pre_day_orders | 3.4498 | 3.4498 | 0.0 | -0.0886 | 0.0886 | 1.0 |
-| matched_1to1 | post_day_orders | 3.4369 | 3.4616 | -0.0248 | -0.1143 | 0.0648 | 0.5879 |
-| matched_1to1 | change_post_minus_pre (DiD) | -0.0129 | 0.0118 | -0.0248 | -0.1018 | 0.0523 | 0.5289 |
+| matched_1to1 | post_day_orders | 3.4369 | 3.5014 | -0.0646 | -0.1545 | 0.0254 | 0.1595 |
+| matched_1to1 | change_post_minus_pre (DiD) | -0.0129 | 0.0516 | -0.0646 | -0.1417 | 0.0125 | 0.1007 |
 
-- Matched post-launch difference: **-0.0248** day orders/customer (95% CI `[-0.1143, +0.0648]`, `p = 0.5879`).
+- Matched post-launch difference: **-0.0646** day orders/customer (95% CI `[-0.1545, +0.0254]`, `p = 0.1595`).
 
 ## 3. Stratified Check by Pre-Launch Day Order Bucket
 

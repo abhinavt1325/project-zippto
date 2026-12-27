@@ -4,12 +4,16 @@
 
 ## Executive Summary
 
-This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to `316,981` delivered orders, `10,005` separate refunds), evaluates night delivery (`00:00–04:00 IST`) since launch (`2026-09-28`, 56 full nights), analyses the randomised free-night-delivery experiment (`42,000` assigned customers), and recommends a clear operating plan backed by a live Streamlit dashboard.
+**Decision:** End free night delivery (charge **INR 25** to all customers), keep night delivery in **Bengaluru**, stop it in **Gurugram and Hyderabad**, and keep **Mumbai** on a **4-week review** (minimum **`37.11` orders/store-night**).
 
-- **Core problem:** Night orders currently lose **INR 21.52/order** (**INR -315,757 per 4 weeks**), driven by **INR 70.23/order** of fixed store cost (`INR 2,300/store-night` across 16 stores) against **INR 48.71/order** before store cost. Day orders earn **INR +97.17/order**.
-- **Experiment verdict:** Waiving the INR 25 night delivery fee raised night orders/user by **+14.85%** (`+0.0966`, 95% CI `[+0.0668, +0.1264]`, `p = 0.0005`), **yet cut night margin/user before store cost by INR -12.48** (95% CI `[-14.19, -10.77]`, `p = 0.0005`). Total margin/user fell **INR -7.47** (`p = 0.0160`; CUPED **INR -6.26**). Weekly lift decayed from **+36.57%** (Week 1) to **-0.03%** (Week 8; `p = 0.0022`).
-- **Recommended decision:** **End free night delivery** (charge INR 25 to everyone), **stop nights in Gurugram and Hyderabad**, **keep Bengaluru**, and **keep Mumbai on a 4-week review**. Estimated 4-week night margin moves from **INR -315,757** to **INR +32,973 to +73,968** (assuming 0% day spillover; depends on the unknown day-shift rate — flip range `3.83%–7.99%` at avg day margin). Review rule: **`37.11` orders/store-night** break-even at INR 25 fee.
-- **Links:** Public repo: https://github.com/abhinavt1325/project-zippto | Live dashboard: https://myzippto-night-owl.streamlit.app/
+**Money (INR per 4 weeks, estimate):** Night contribution margin moves from **INR -315,757** today to **INR +32,973 to +73,968** (assuming 0% daytime spillover). **Stopping wins if the unknown day-shift rate exceeds `3.83%–7.99%`** (at avg day margin `INR 97.17/ord`; or `4.94%–10.31%` at night-sized basket margin `INR 75.32/ord`).
+
+**Three reasons:**
+1. **Unit economics lose money today:** Night orders earn **INR 48.71** before store cost minus **INR 70.23** fixed store cost = **INR -21.52/order** (vs day **INR +97.17/order**).
+2. **The free-delivery waiver destroys margin and faded:** Waiving INR 25 raised night orders/user by **+14.85%** (`p = 0.0005`), yet cut night margin/user before store cost by **INR -12.48** (`p = 0.0005`) and total margin/user by **INR -7.47** (`p = 0.0160`; CUPED **INR -6.26**). Weekly lift decayed from **+36.57%** (Week 1) to **-0.03%** (Week 8; `p = 0.0022`).
+3. **Weak cities cannot cover fixed store cost:** Under the INR 25 fee (`37.11` BE), **Bengaluru** (`44.96`/sn) and **Mumbai** (`40.06`/sn) clear break-even, while **Gurugram** (`23.39`/sn) and **Hyderabad** (`22.59`/sn) fall far short.
+
+*Scope:* 16 weeks cleaned (`340,249` raw → `316,981` delivered orders, `10,005` refunds); night analysis covers 56 full nights since `2026-09-28`. **Links:** [https://github.com/abhinavt1325/project-zippto](https://github.com/abhinavt1325/project-zippto) | [https://myzippto-night-owl.streamlit.app/](https://myzippto-night-owl.streamlit.app/)
 
 <div class="cfo-memo-page">
 
@@ -27,7 +31,7 @@ This report audits 16 weeks of Zippto order data (`340,249` raw rows cleaned to 
 ## 2. Three Pieces of Evidence
 
 1. **Unit economics (since launch, 29,343 night orders):** Average night order earns **INR 113.71** net revenue minus **INR 58.00** rider cost and **INR 7.00** packaging = **INR 48.71** before store cost. Subtracting fixed store cost (**INR 2,300/store-night**, **INR 70.23/order**) yields **INR -21.52/order** (**INR -315,757 per 4 weeks**). Day orders earn **INR +97.17/order**.
-2. **Free-delivery experiment (42,000 assigned users):** Waiving the INR 25 fee raised night orders/user by **+0.0966** (**+14.85%**, 95% CI `[+0.0668, +0.1264]`, `p = 0.0005`), **yet cut night margin/user before store cost by INR -12.48** (95% CI `[-14.19, -10.77]`, `p = 0.0005`; waived fees **INR -16.25** vs extra orders **INR +3.60** + mix **INR +0.18**). Total night+day margin/user fell **INR -7.47** (95% CI `[-13.69, -1.39]`, `p = 0.0160`; CUPED **INR -6.26**). Weekly lift faded from **+36.57%** (Week 1) to **-0.03%** (Week 8; slope `-4.258 pp/week`, `p = 0.0022`). No causal habit effect is supported; matched night vs non-night day orders show `-0.0248` (`p = 0.5879`).
+2. **Free-delivery experiment (42,000 assigned users):** Waiving the INR 25 fee raised night orders/user by **+0.0966** (**+14.85%**, 95% CI `[+0.0668, +0.1264]`, `p = 0.0005`), **yet cut night margin/user before store cost by INR -12.48** (95% CI `[-14.19, -10.77]`, `p = 0.0005`; waived fees **INR -16.25** vs extra orders **INR +3.60** + mix **INR +0.18**). Total night+day margin/user fell **INR -7.47** (95% CI `[-13.69, -1.39]`, `p = 0.0160`; CUPED **INR -6.26**). Weekly lift faded from **+36.57%** (Week 1) to **-0.03%** (Week 8; slope `-4.258 pp/week`, `p = 0.0022`). No causal habit effect is supported; matched night vs non-night day orders show `-0.0646` (`p = 0.1595`).
 3. **City & store break-even (896 store-nights, 0 empty):** Under today's blended fee, network break-even is **47.22 orders/store-night** (`2,300 / 48.71`); only **`SBEN01`** clears **its own** store break-even of **45.99** (`2,300 / 50.01`) at **46.21** orders/store-night (`INR +318/4w`). Charging **INR 25** raises contribution before store cost to **INR 61.99/order**, cutting break-even to **37.11 orders/store-night** (`2,300 / 61.99`). Observed 8-week averages vs `37.11`: **Bengaluru `44.96`** (`-1.77/ord` today → clears BE), **Mumbai `40.06`** (`-9.41/ord` → thin buffer), **Gurugram `23.39`** (`-50.65/ord` → fails), **Hyderabad `22.59`** (`-52.14/ord` → fails).
 
 ## 3. Estimated 4-Week Scenarios (vs Keep As Is)
@@ -587,10 +591,10 @@ Matched **8,966 of 8,968** night users (**99.98%**) 1-to-1 without replacement t
 | sample | metric | night_users_mean | non_night_mean | diff | ci_95_low | ci_95_high | p_value |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | matched_1to1 | pre_day_orders | 3.4498 | 3.4498 | 0.0 | -0.0886 | 0.0886 | 1.0 |
-| matched_1to1 | post_day_orders | 3.4369 | 3.4616 | -0.0248 | -0.1143 | 0.0648 | 0.5879 |
-| matched_1to1 | change_post_minus_pre (DiD) | -0.0129 | 0.0118 | -0.0248 | -0.1018 | 0.0523 | 0.5289 |
+| matched_1to1 | post_day_orders | 3.4369 | 3.5014 | -0.0646 | -0.1545 | 0.0254 | 0.1595 |
+| matched_1to1 | change_post_minus_pre (DiD) | -0.0129 | 0.0516 | -0.0646 | -0.1417 | 0.0125 | 0.1007 |
 
-- Matched post-launch difference: **-0.0248** day orders/customer (95% CI `[-0.1143, +0.0648]`, `p = 0.5879`).
+- Matched post-launch difference: **-0.0646** day orders/customer (95% CI `[-0.1545, +0.0254]`, `p = 0.1595`).
 
 ### 3. Stratified Check by Pre-Launch Day Order Bucket
 
