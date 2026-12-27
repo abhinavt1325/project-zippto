@@ -1,5 +1,29 @@
 # Zippto Night Owl — Data Analyst Project
 
+### The question
+Should Zippto keep, change, or stop night delivery (`00:00–04:00 IST`), and should it keep waiving the INR 25 night delivery fee? We answer both using 16 weeks of cleaned order data, unit economics, and a 42,000-customer randomised experiment.
+
+### Answer
+**End free night delivery** (charge INR 25 to all customers), **keep Bengaluru**, **stop Gurugram and Hyderabad**, and **keep Mumbai on a 4-week review** (`37.11` orders/store-night minimum). This lifts estimated 4-week night margin from `INR -315,757` to `INR +32,973 to +73,968` at 0% daytime spillover — **but stopping nights wins if the unknown day-shift rate exceeds `3.83%–7.99%`** (at avg day margin `INR 97.17/ord`; `4.94%–10.31%` at night-sized basket margin `INR 75.32/ord`).
+
+### Key numbers
+| Metric | Value |
+| --- | --- |
+| Night margin / order (since launch) | `INR -21.52` |
+| Day margin / order (since launch) | `INR +97.17` |
+| Night margin / 4 weeks (since launch) | `INR -315,757` |
+| Free-delivery lift in night orders/user | `+14.85%` (`+0.0966`, `p = 0.0005`) |
+| Change in margin/user (free − control, no store cost) | `INR -12.48` night (`p = 0.0005`); `INR -7.47` total (`p = 0.0160`; CUPED `INR -6.26`) |
+| Break-even orders / store-night | `37.11` at INR 25 fee (`47.22` at blended fee) |
+
+### Data cleaning
+`340,249` raw rows reconciled to **`316,981` delivered orders** after removing `10,005` refund rows (moved to `refunds.parquet`), `8,661` cancelled orders, `3,702` duplicate rows, and `900` test orders.
+
+### Limitations
+- Only **8 weeks (56 nights)** of night data exist, with early launch novelty (weekly lift faded from `+36.57%` in Week 1 to `-0.03%` in Week 8).
+- The day-shift rate when nights close is unknown, demand under INR 25 uses control-group rates, and Mumbai is near break-even (`40.06` actual vs `36.68` OLS forecast vs `37.11` BE).
+- Refunds are excluded from the headline cost-sheet formula; deducting `22%` / `100%` of night refunds drops night margin to `INR -24.36` / `INR -34.44` per order.
+
 Clean, tested order table, unit economics, experiment readout, live dashboard, CFO memo, and full report for the Zippto Night Owl dataset (v1.1), built with Python, `pandas`, DuckDB SQL, and Streamlit.
 
 ## Live Links
